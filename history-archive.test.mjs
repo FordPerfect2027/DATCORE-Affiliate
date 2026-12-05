@@ -107,4 +107,16 @@ test('ローカルの検証済み地点を次回も使い、同時更新・巻�
  assert.deepEqual(readFileSync(statePath),after);
  assert.equal(existsSync(lockPath),false);
  assert.deepEqual(readdirSync(state),['checkpoint.json']);
+ const report=run('report-state',state,...newArgs.slice(0,2));
+ assert.equal(report.status,0,report.stderr);
+ const parsed=JSON.parse(report.stdout);
+ assert.equal(parsed.verifiedRecords,4);
+ assert.deepEqual(parsed.outcomes,{'発生':2,'承認':1,'入金':1});
+ assert.deepEqual(parsed.policyTransitions,[{from:1,policy:'classical'},{from:2,policy:'dual-required'},{from:3,policy:'pqc-required'}]);
+ assert.doesNotMatch(report.stdout,/MOCK-WORKFLOW|Offline fixture reviewer|secret|signatures/);
+ const wrong=run('report-state',state,oldArgs[0],newArgs[1]);
+ assert.match(wrong.stderr,/LOCAL_REPORT_CHECKPOINT_MISMATCH/);
+ assert.equal(wrong.stdout,'');
+ assert.deepEqual(readFileSync(statePath),after);
+
 });

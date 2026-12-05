@@ -9,7 +9,7 @@ import {initializeState,advanceState,stateStatus} from './history-local-state.mj
 const profile=['classical','dual-required','pqc-required'];
 const schema='datcore-fixture-history-portable-v1';
 const limit=4*1024*1024;
-const usage='Usage: history:archive -- create|create-series <new-dir> | verify <records> <trust> <trust-sha256> | verify-extension <records> <previous-trust> <previous-sha256> <next-trust> <next-sha256> | init-state|advance-state <state-dir> <records> <trust> <trust-sha256> | state-status <state-dir>';
+const usage='Usage: history:archive -- create|create-series <new-dir> | verify <records> <trust> <trust-sha256> | verify-extension <records> <previous-trust> <previous-sha256> <next-trust> <next-sha256> | init-state|advance-state <state-dir> <records> <trust> <trust-sha256> | state-status <state-dir> | report-state <state-dir> <records> <trust>';
 const fixture={fixture:true,outcomes:{'発生':0,'承認':0,'入金':0},groups:[]};
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const encode=value=>Buffer.from(JSON.stringify(value)+'\n','utf8');
@@ -118,6 +118,30 @@ function advanceLocal(dir,recordsPath,trustPath,pin){
  const {previous,next}=advanceState(dir,readLocalState,history,records,checkpoint,pin);
  console.log('Advanced local checkpoint: '+previous.checkpoint.count+' -> '+next.checkpoint.count+' fixture records.');
 }
+function reportLocal(dir,recordsPath,trustPath){
+ const stored=stateStatus(dir,readLocalState);
+ const {history,checkpoint}=loadTrust(trustPath,stored.trustSha256);
+ const pin=stored.checkpoint;
+ const matches=['schema','timeline','count','head'].every(k=>pin[k]===checkpoint[k]);
+ const records=loadRecords(recordsPath);
+ if(!matches||!history.verify(records,pin))throw Error('LOCAL_REPORT_CHECKPOINT_MISMATCH');
+ const latest=JSON.parse(records.at(-1).receipt.payload);
+ const report={
+  schema:'datcore-fixture-history-report-v1',
+  fixture:true,
+  verifiedRecords:pin.count,
+  head:pin.head,
+  trustSha256:stored.trustSha256,
+  policyTransitions:records.flatMap((entry,index)=>{
+   const policy=JSON.parse(entry.receipt.payload).policy;
+   if(index===0||JSON.parse(records[index-1].receipt.payload).policy!==policy)return [{from:entry.seq,policy}];
+   return [];
+  }),
+  outcomes:latest.snapshot.outcomes,
+  groups:latest.snapshot.groups
+ };
+ console.log(JSON.stringify(report));
+}
 try{
  const args=process.argv.slice(2);
  if(args[0]==='create'&&args.length===2)await create(args[1]);
@@ -127,5 +151,6 @@ try{
  else if(args[0]==='init-state'&&args.length===5)initLocal(...args.slice(1));
  else if(args[0]==='advance-state'&&args.length===5)advanceLocal(...args.slice(1));
  else if(args[0]==='state-status'&&args.length===2)console.log(JSON.stringify(stateStatus(args[1],readLocalState)));
+ else if(args[0]==='report-state'&&args.length===4)reportLocal(...args.slice(1));
  else throw Error(usage);
 }catch(e){console.error(e.message);process.exitCode=1;}
