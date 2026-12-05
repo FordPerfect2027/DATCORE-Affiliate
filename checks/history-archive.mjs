@@ -3,6 +3,7 @@ import {mkdirSync,openSync,closeSync,fstatSync,readSync,writeFileSync} from 'nod
 import {join} from 'node:path';
 import {createFixtureHistory} from '../fixture-history.mjs';
 import {createEphemeralFixtureKeys} from '../fixture-receipt.mjs';
+import {collectWorkflowSnapshots} from './workflow-fixture.mjs';
 
 const profile=['classical','dual-required','pqc-required'];
 const schema='datcore-fixture-history-portable-v1';
@@ -38,7 +39,7 @@ function decode(bytes){
  if(!encode(value).equals(bytes))throw Error('NONCANONICAL_FIXTURE_FILE');
  return value;
 }
-function create(dir,series=false){
+async function create(dir,series=false){
  const keys=profile.map(createEphemeralFixtureKeys);
  const epochs=profile.map((policy,i)=>({from:i+1,policy,trusted:keys[i].trusted}));
  const archiveId='fixture-portable';
@@ -48,10 +49,12 @@ function create(dir,series=false){
  }));
  const trustFor=checkpoint=>encode({schema,archiveId,checkpoint,epochs:publicEpochs});
  const packet=()=>encode({schema,records:history.exportRecords()});
- history.append(fixture,keys[0].signing);
+ const snapshots=series?await collectWorkflowSnapshots():[fixture,fixture,fixture];
+ history.append(snapshots[0],keys[0].signing);
  const previous=history.checkpoint(),older=series?packet():null,olderTrust=series?trustFor(previous):null;
- for(const k of keys.slice(1))history.append(fixture,k.signing);
- if(series)history.append(fixture,keys[2].signing);
+ history.append(snapshots[1],keys[1].signing);
+ history.append(snapshots[2],keys[2].signing);
+ if(series)history.append(snapshots[3],keys[2].signing);
  const records=history.exportRecords(),checkpoint=history.checkpoint();
  if(!history.verify(records,checkpoint)||(series&&!history.verifyExtension(records,previous,checkpoint)))throw Error('FIXTURE_SELF_CHECK_FAILED');
  const trust=trustFor(checkpoint);
@@ -105,8 +108,8 @@ function verifyExtension(recordsPath,previousTrustPath,previousPin,nextTrustPath
 }
 try{
  const args=process.argv.slice(2);
- if(args[0]==='create'&&args.length===2)create(args[1]);
- else if(args[0]==='create-series'&&args.length===2)create(args[1],true);
+ if(args[0]==='create'&&args.length===2)await create(args[1]);
+ else if(args[0]==='create-series'&&args.length===2)await create(args[1],true);
  else if(args[0]==='verify'&&args.length===4)verifyRecords(...args.slice(1));
  else if(args[0]==='verify-extension'&&args.length===6)verifyExtension(...args.slice(1));
  else throw Error(usage);

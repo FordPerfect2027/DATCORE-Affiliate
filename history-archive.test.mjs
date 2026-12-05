@@ -54,6 +54,11 @@ test('別プロセスで耐量子移行をまたぐ追記を検証し、巻き�
  const valid=extend(one.records,one.old,one.before,one.current,one.after);
  assert.equal(valid.status,0,valid.stderr);
  assert.match(valid.stdout,/1 -> 4 fixture records/);
+ const snapshots=JSON.parse(readFileSync(one.records,'utf8')).records.map(entry=>JSON.parse(entry.receipt.payload).snapshot);
+ assert.deepEqual(snapshots.map(s=>Object.values(s.outcomes)),[[1,0,0],[1,1,0],[1,1,1],[2,1,1]]);
+ assert.deepEqual(snapshots[3].groups.map(g=>[g.lang,Object.values(g.outcomes)]),[['en',[1,0,0]],['ja',[1,1,1]]]);
+ assert.doesNotMatch(JSON.stringify(snapshots),/MOCK-WORKFLOW|Offline fixture reviewer|fixture-credit/);
+
  assert.match(extend(one.oldRecords,one.current,one.after,one.old,one.before).stderr,/HISTORY_EXTENSION_FAILED/);
  assert.match(extend(two.records,one.old,one.before,two.current,two.after).stderr,/HISTORY_EXTENSION_FAILED/);
  assert.match(extend(one.records,one.old,one.after,one.current,one.after).stderr,/TRUST_SHA256_MISMATCH/);
