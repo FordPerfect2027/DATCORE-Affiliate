@@ -7,7 +7,7 @@ import {createEphemeralFixtureKeys} from '../fixture-receipt.mjs';
 const profile=['classical','dual-required','pqc-required'];
 const schema='datcore-fixture-history-portable-v1';
 const limit=4*1024*1024;
-const usage='Usage: history:archive -- create <new-dir> | verify <records.json> <trust.json> <expected-trust-sha256>';
+const usage='Usage: history:archive -- create|create-series <new-dir> | verify <records> <trust> <trust-sha256> | verify-extension <records> <previous-trust> <previous-sha256> <next-trust> <next-sha256>';
 const fixture={fixture:true,outcomes:{'発生':0,'承認':0,'入金':0},groups:[]};
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const encode=value=>Buffer.from(JSON.stringify(value)+'\n','utf8');
@@ -38,24 +38,35 @@ function decode(bytes){
  if(!encode(value).equals(bytes))throw Error('NONCANONICAL_FIXTURE_FILE');
  return value;
 }
-function create(dir){
+function create(dir,series=false){
  const keys=profile.map(createEphemeralFixtureKeys);
  const epochs=profile.map((policy,i)=>({from:i+1,policy,trusted:keys[i].trusted}));
  const archiveId='fixture-portable';
  const history=createFixtureHistory({archiveId,epochs});
- keys.forEach(k=>history.append(fixture,k.signing));
- const records=history.exportRecords(),checkpoint=history.checkpoint();
- if(!history.verify(records,checkpoint))throw Error('FIXTURE_SELF_CHECK_FAILED');
- const trust=encode({schema,archiveId,checkpoint,epochs:epochs.map(({from,policy,trusted})=>({
+ const publicEpochs=epochs.map(({from,policy,trusted})=>({
   from,policy,spki:Object.fromEntries(Object.entries(trusted).map(([algorithm,key])=>[algorithm,key.export({format:'der',type:'spki'}).toString('base64url')]))
- }))});
+ }));
+ const trustFor=checkpoint=>encode({schema,archiveId,checkpoint,epochs:publicEpochs});
+ const packet=()=>encode({schema,records:history.exportRecords()});
+ history.append(fixture,keys[0].signing);
+ const previous=history.checkpoint(),older=series?packet():null,olderTrust=series?trustFor(previous):null;
+ for(const k of keys.slice(1))history.append(fixture,k.signing);
+ if(series)history.append(fixture,keys[2].signing);
+ const records=history.exportRecords(),checkpoint=history.checkpoint();
+ if(!history.verify(records,checkpoint)||(series&&!history.verifyExtension(records,previous,checkpoint)))throw Error('FIXTURE_SELF_CHECK_FAILED');
+ const trust=trustFor(checkpoint);
  mkdirSync(dir,{mode:0o700});
- write(dir,'records.json',encode({schema,records}));
+ write(dir,'records.json',packet());
  write(dir,'trust.json',trust);
- console.log('Created 3 fixture records. No private keys written.');
+ if(series){
+  write(dir,'previous-records.json',older);
+  write(dir,'previous-trust.json',olderTrust);
+  console.log('Previous trust SHA-256: '+sha(olderTrust));
+ }
+ console.log('Created '+records.length+' fixture records. No private keys written.');
  console.log('Trust SHA-256: '+sha(trust));
 }
-function verifyRecords(recordsPath,trustPath,pin){
+function loadTrust(trustPath,pin){
  if(typeof pin!=='string'||!/^[a-f0-9]{64}$/.test(pin))throw Error('EXPECTED_TRUST_SHA256_REQUIRED');
  const trustBytes=readBounded(trustPath,512*1024);
  if(!timingSafeEqual(Buffer.from(sha(trustBytes),'hex'),Buffer.from(pin,'hex')))throw Error('TRUST_SHA256_MISMATCH');
@@ -74,13 +85,29 @@ function verifyRecords(recordsPath,trustPath,pin){
   }));
   return {from,policy,trusted};
  });
+ return {history:createFixtureHistory({archiveId:trust.archiveId,epochs}),checkpoint:trust.checkpoint};
+}
+function loadRecords(recordsPath){
  const bundle=plain(decode(readBounded(recordsPath,limit)),['schema','records']);
- if(bundle.schema!==schema||!createFixtureHistory({archiveId:trust.archiveId,epochs}).verify(bundle.records,trust.checkpoint))throw Error('FIXTURE_HISTORY_VERIFICATION_FAILED');
- console.log('Verified '+bundle.records.length+' fixture records against the separately pinned trust file.');
+ if(bundle.schema!==schema||!Array.isArray(bundle.records))throw Error('INVALID_FIXTURE_HISTORY_FILE');
+ return bundle.records;
+}
+function verifyRecords(recordsPath,trustPath,pin){
+ const {history,checkpoint}=loadTrust(trustPath,pin),records=loadRecords(recordsPath);
+ if(!history.verify(records,checkpoint))throw Error('FIXTURE_HISTORY_VERIFICATION_FAILED');
+ console.log('Verified '+records.length+' fixture records against the separately pinned trust file.');
+}
+function verifyExtension(recordsPath,previousTrustPath,previousPin,nextTrustPath,nextPin){
+ const previous=loadTrust(previousTrustPath,previousPin).checkpoint;
+ const {history,checkpoint}=loadTrust(nextTrustPath,nextPin),records=loadRecords(recordsPath);
+ if(!history.verifyExtension(records,previous,checkpoint))throw Error('FIXTURE_HISTORY_EXTENSION_FAILED');
+ console.log('Verified append-only extension: '+previous.count+' -> '+checkpoint.count+' fixture records.');
 }
 try{
  const args=process.argv.slice(2);
  if(args[0]==='create'&&args.length===2)create(args[1]);
+ else if(args[0]==='create-series'&&args.length===2)create(args[1],true);
  else if(args[0]==='verify'&&args.length===4)verifyRecords(...args.slice(1));
+ else if(args[0]==='verify-extension'&&args.length===6)verifyExtension(...args.slice(1));
  else throw Error(usage);
 }catch(e){console.error(e.message);process.exitCode=1;}

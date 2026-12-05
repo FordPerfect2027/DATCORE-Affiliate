@@ -1,4 +1,4 @@
-# DATCORE 多言語アフィリエイト・テストネット v0.6
+# DATCORE 多言語アフィリエイト・テストネット v0.7
 
 社内試作。既存ThreeCore Wallet、GitHub、Windows側既存ファイルは変更しない。外部通信、事業者への申請、公開、送金、賭け、購入、APIキーは不要。Node.js 20以上のみ。本体の依存パッケージはゼロ。
 
@@ -33,7 +33,7 @@ npm start
 
 ## テスト
 
-`npm test` で依存なしのAPIテスト17本（ML-DSA未対応のNodeでは関連3本をスキップ）。checks/browser-check.mjs は Playwright と Chromium が別途利用できる環境での任意の画面試験用。市場調査は同梱の DATCORE-Market-Review.md。
+`npm test` で依存なしのAPIテスト19本（ML-DSA未対応のNodeでは関連4本をスキップ）。checks/browser-check.mjs は Playwright と Chromium が別途利用できる環境での任意の画面試験用。市場調査は同梱の DATCORE-Market-Review.md。
 
 ## v0.2 新機能
 
@@ -87,3 +87,12 @@ npm run history:archive -- verify .\fixture-history-export\records.json .\fixtur
 ```
 
 作成時に表示されたハッシュを、履歴ファイルとは別の信頼できる経路で検証者へ渡します。検証には公開鍵だけを含む信頼ファイルと、その期待ハッシュが必要です。第三者が履歴と信頼ファイルの両方を差し替えても、事前に共有したハッシュと一致しない限り拒否します。ダミー3件だけを書き出し、秘密鍵は保存しません。指定先が既にあれば上書きしません。これは模擬データのオフライン検証コマンドで、実運用での鍵管理・時刻証明ではありません。
+
+## v0.7 — 新しい履歴が追記だけであることを検証
+
+```powershell
+npm run history:archive -- create-series .\fixture-history-series
+npm run history:archive -- verify-extension .\fixture-history-series\records.json .\fixture-history-series\previous-trust.json PASTE_PREVIOUS_TRUST_SHA256 .\fixture-history-series\trust.json PASTE_NEXT_TRUST_SHA256
+```
+
+旧・新の信頼ファイルには、検証者が別経路で把握した期待ハッシュをそれぞれ指定します。古い履歴が新しい履歴の先頭と完全に一致し、件数が増えている場合だけ受理します。模擬ケースでは従来署名の1件から、併用と耐量子署名を含む4件への追記を検証します。単独で正しく署名された履歴でも、同一の過去からの追記でなければ拒否されます。鍵と方式の移行計画は、比較する2時点で同じものを使います。現在の運用向けに信頼ファイルを配布・更新する機能はありません。

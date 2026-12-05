@@ -73,3 +73,23 @@ test('従来→併用→耐量子へ移行し、旧方式または片方の署�
  assert.equal(reader.verify(entries.map((e,i)=>i===2?{...e,receipt:weaker}:e),pin),false);
  assert.throws(()=>createFixtureHistory(params([...epochs,row(4,'classical',old)])),/INVALID_FIXTURE_EPOCH/);
 });
+
+test('追記だけを認め、同じ鍵で署名された分岐・再提出・巻き戻しを拒否',()=>{
+ const keys=klass(),setup=params([row(1,'classical',keys)]);
+ const trusted=createFixtureHistory(setup),branch=createFixtureHistory(setup),verifier=createFixtureHistory(setup);
+ trusted.append(sample,keys.signing);
+ const previous=trusted.checkpoint(),previousRecords=trusted.exportRecords();
+ trusted.append(sample,keys.signing);
+ const next=trusted.checkpoint(),records=trusted.exportRecords();
+ assert.equal(verifier.verifyExtension(records,previous,next),true);
+ assert.equal(verifier.verifyExtension(records,next,next),false);
+ assert.equal(verifier.verifyExtension(previousRecords,next,previous),false);
+ assert.equal(verifier.verifyExtension(records,verifier.checkpoint(),next),false);
+ const different={fixture:true,outcomes:{'発生':1,'承認':0,'入金':0},groups:[
+  {region:'ZZ-DEMO',medium:'web',lang:'ja',outcomes:{'発生':1,'承認':0,'入金':0}}
+ ]};
+ branch.append(different,keys.signing);branch.append(sample,keys.signing);
+ assert.equal(verifier.verify(branch.exportRecords(),branch.checkpoint()),true);
+ assert.equal(verifier.verifyExtension(branch.exportRecords(),previous,branch.checkpoint()),false);
+ assert.equal(verifier.verifyExtension(records,{...previous,count:-1},next),false);
+});

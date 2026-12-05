@@ -70,10 +70,21 @@ export function createFixtureHistory({archiveId,epochs}) {
    return previous===pin.head;
   }catch{return false;}
  }
+ function verifyExtension(entries,previousCheckpoint,nextCheckpoint){
+  try{
+   const keys=['schema','timeline','count','head'];
+   const previous=jsonFields(previousCheckpoint,keys),next=jsonFields(nextCheckpoint,keys);
+   if(!Number.isInteger(previous.count)||previous.count<1||
+      !Number.isInteger(next.count)||next.count<=previous.count||next.count>limit||
+      !Array.isArray(entries)||entries.length!==next.count)return false;
+   return verify(entries,next)&&verify(Array.prototype.slice.call(entries,0,previous.count),previous);
+  }catch{return false;}
+ }
  return Object.freeze({
   append,
   exportRecords:()=>structuredClone(records),
   checkpoint:()=>Object.freeze({schema,timeline,count:records.length,head}),
-  verify
+  verify,
+  verifyExtension
  });
 }

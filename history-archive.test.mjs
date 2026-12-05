@@ -36,3 +36,26 @@ test('別プロセスで鍵なし検証、チェックポイントすり替え�
  parsed.records.pop();writeFileSync(fakeRecords,JSON.stringify(parsed)+'\n');
  assert.match(run('verify',fakeRecords,trust,pin).stderr,/HISTORY_VERIFICATION_FAILED/);
 });
+
+test('別プロセスで耐量子移行をまたぐ追記を検証し、巻き戻しと別履歴を拒否',{skip:!pq},t=>{
+ const workspace=mkdtempSync(join(tmpdir(),'datcore-pqc-extension-'));
+ t.after(()=>rmSync(workspace,{recursive:true,force:true}));
+ const series=folder=>{
+  const output=run('create-series',folder);
+  assert.equal(output.status,0,output.stderr);
+  const before=output.stdout.match(/^Previous trust SHA-256: ([a-f0-9]{64})$/m)?.[1];
+  const after=output.stdout.match(/^Trust SHA-256: ([a-f0-9]{64})$/m)?.[1];
+  assert.ok(before&&after);
+  return {before,after,old:join(folder,'previous-trust.json'),current:join(folder,'trust.json'),
+   oldRecords:join(folder,'previous-records.json'),records:join(folder,'records.json')};
+ };
+ const one=series(join(workspace,'first')),two=series(join(workspace,'second'));
+ function extend(records,old,oldPin,next,nextPin){return run('verify-extension',records,old,oldPin,next,nextPin);}
+ const valid=extend(one.records,one.old,one.before,one.current,one.after);
+ assert.equal(valid.status,0,valid.stderr);
+ assert.match(valid.stdout,/1 -> 4 fixture records/);
+ assert.match(extend(one.oldRecords,one.current,one.after,one.old,one.before).stderr,/HISTORY_EXTENSION_FAILED/);
+ assert.match(extend(two.records,one.old,one.before,two.current,two.after).stderr,/HISTORY_EXTENSION_FAILED/);
+ assert.match(extend(one.records,one.old,one.after,one.current,one.after).stderr,/TRUST_SHA256_MISMATCH/);
+ assert.equal(run('verify',one.records,one.current,one.after).status,0);
+});
