@@ -2,7 +2,7 @@ const $=id=>document.getElementById(id);
 const el=(tag,value)=>{const x=document.createElement(tag);if(value!==undefined)x.textContent=value;return x;};
 const values=form=>Object.fromEntries(new FormData(form));
 const option=(value,label)=>{const o=el('option',label);o.value=value;return o;};
-let db, hide, renderGeneration=0;
+let db, hide, renderGeneration=0, scopeReadGeneration=0;
 async function api(path,body){
  const r=await fetch('/api/'+path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
  const data=await r.json();if(!r.ok) throw new Error(data.error);return data;
@@ -33,6 +33,12 @@ async function render(){
  for(const row of reviewQueue){
   tableRow($('reviewQueue'),[row.name,[row.key.region,row.key.medium,row.key.lang].join(' / '),
    row.status,row.confirmed+'/'+row.total,row.expired,row.reviewPending,row.earliestExpiry??'—']);
+  const actions=el('td');
+  const open=btn('根拠を確認');
+  open.type='button';
+  open.setAttribute('aria-label',row.name+' '+row.key.lang+' の根拠を確認');
+  open.addEventListener('click',()=>openReviewScope(row.key).catch(err=>feedback(err.message,true)));
+  actions.append(open);$('reviewQueue').lastElementChild.append(actions);
  }
 
  $('funnel-csv').href='/api/affiliate/funnel.csv'+query;
@@ -84,14 +90,28 @@ function showFunnel(report){
 }
 bind($('funnel-filter'),async()=>{await render();});
 $('candidate').onchange=()=>{$('scope').elements.region.value=db.candidates.find(c=>c.id===$('candidate').value).region;$('checks').textContent='';};
-$('scope').oninput=()=>{$('checks').textContent='';$('evidenceHistory').replaceChildren();};
+$('scope').oninput=()=>{scopeReadGeneration++;$('checks').textContent='';$('evidenceHistory').replaceChildren();};
 bind($('add'),async(v)=>{await api('candidates',v);$('add').reset();await render();feedback('未確認候補を追加しました');});
 bind($('scope'),async(v,b)=>{
+ const generation=++scopeReadGeneration;
  const c=await api('check',v);
- showCheck(c);
+ if(generation===scopeReadGeneration)showCheck(c);
  if(b.value==='draft'){await api('drafts',v);await render();feedback('下書きを作成しました');}
 });
 bind($('record'),async(v)=>{const r=await api('outcomes',{...v,amountMinor:Number(v.amountMinor)});await render();feedback(r.replayed?'同じ記録が登録済みです。件数は増えていません。':'模擬成果を記録しました');});
+async function openReviewScope(scope){
+ const form=$('scope');
+ if(![...$('candidate').options].some(option=>option.value===scope.candidateId))return;
+ for(const field of ['candidateId','region','medium','lang'])form.elements.namedItem(field).value=scope[field];
+ $('checks').textContent='確認中…';
+ $('evidenceHistory').replaceChildren();
+ const generation=++scopeReadGeneration;
+ const check=await api('check',scope);
+ if(generation!==scopeReadGeneration)return;
+ showCheck(check);
+ $('evidencePanel').open=true;
+ $('evidencePanel').querySelector('summary').focus();
+}
 function showCheck(c){
  $('checks').textContent=c.status+'｜'+Object.values(c.checks).map(x=>x.label+' '+x.status).join(' / ');
  const h=$('evidenceHistory');h.replaceChildren();
@@ -106,7 +126,10 @@ bind($('evidence'),async v=>{
  const target=values($('scope'));
  await api('evidence',{...target,...v});
  await render();
- showCheck(await api('check',values($('scope'))));feedback('根拠を台帳に追記しました');
+ const generation=++scopeReadGeneration;
+ const check=await api('check',values($('scope')));
+ if(generation===scopeReadGeneration)showCheck(check);
+ feedback('根拠を台帳に追記しました');
 });
 let grant, walletGeneration=0;
 function walletView(message){
