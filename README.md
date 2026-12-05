@@ -1,4 +1,4 @@
-# DATCORE 多言語アフィリエイト・テストネット v0.4
+# DATCORE 多言語アフィリエイト・テストネット v0.5
 
 社内試作。既存ThreeCore Wallet、GitHub、Windows側既存ファイルは変更しない。外部通信、事業者への申請、公開、送金、賭け、購入、APIキーは不要。Node.js 20以上のみ。本体の依存パッケージはゼロ。
 
@@ -33,7 +33,7 @@ npm start
 
 ## テスト
 
-`npm test` で依存なしのAPIテスト12本（ML-DSA未対応のNodeでは関連1本をスキップ）。checks/browser-check.mjs は Playwright と Chromium が別途利用できる環境での任意の画面試験用。市場調査は同梱の DATCORE-Market-Review.md。
+`npm test` で依存なしのAPIテスト16本（ML-DSA未対応のNodeでは関連2本をスキップ）。checks/browser-check.mjs は Playwright と Chromium が別途利用できる環境での任意の画面試験用。市場調査は同梱の DATCORE-Market-Review.md。
 
 ## v0.2 新機能
 
@@ -67,3 +67,12 @@ Node.js 24.6以上でML-DSAを利用できるビルドを使い、`npm run test:
 - 鍵は試験プロセスのメモリ上で一時生成し、保存も公開もしません。HTTPで署名する機能、実Wallet・EVM署名、耐量子版Wallet、NISTによる製品認証は含みません。既存トークンや契約は変更しません。
 
 参考：[NIST FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)／[Node.js の crypto API](https://nodejs.org/api/crypto.html#cryptogeneratekeypairtype-options-callback)
+
+
+## v0.5 — 方式を切り替えた後の履歴検証
+
+`npm run test:history` で、模擬の成果履歴を従来署名 → 従来と耐量子の併用 → 耐量子署名へ切り替える試験を実行します。ML-DSA対応のNode.jsでは全ケースを実行します。v0.4の単独のレシートは従来どおり別に検証できます。
+
+- 検証側は、どの通し番号からどの方式と公開鍵を使うかを事前に設定します。旧記録は当時の方式と鍵で検証し、移行後の記録に旧方式は使えません。
+- それぞれの記録は直前の記録に結び付きます。履歴の件数と末尾のハッシュを信頼できる経路で別に保持した場合に、削除・並べ替え・別履歴への置換を検出できます。受け取った履歴に同封された値をそのまま信頼すると、独立した保証にはなりません。
+- 模擬履歴のメモリ内の試作です。信頼情報の本番配布・永続保存、現在時刻の証明、最新版チェックポイントの配布は未実装です。旧署名を検証可能にするだけで、破られた旧鍵の安全性が回復するわけではありません。
