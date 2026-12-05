@@ -16,7 +16,10 @@ async function app(t,clock,options){
   const get=async(path)=>fetch(url+path);
   const post=async(path,data,status=200,headers={})=>{
    const r=await fetch(url+'/api/'+path,{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(data)});
-   const result=await r.json();assert.equal(r.status,status,JSON.stringify(result));return result;
+   const result=await r.json();
+   if(Array.isArray(status))assert.ok(status.includes(r.status),JSON.stringify(result));
+   else assert.equal(r.status,status,JSON.stringify(result));
+   return result;
   };
   return {get,post,close:()=>new Promise(resolve=>server.close(resolve))};
  }
@@ -287,4 +290,49 @@ test('再確認一覧は期限切れを先に並べ、根拠や担当者の詳�
  assert.equal(reviewQueue[0].status,'期限切れ・要再確認');
  assert.equal(reviewQueue[1].earliestExpiry,'2026-12-08');
  assert.doesNotMatch(JSON.stringify(reviewQueue),/example\.invalid|MOCK PRIVATE|MOCK NOTE/);
+});
+
+test('模擬成果の一括処理は確認前に変更せず、重複を数えて一度に確定する',async t=>{
+ const {post,get}=await app(t);
+ const d=await accepted(post);
+ const base={draftId:d.id,sourceId:'BATCH-FIXTURE',kind:'購入'};
+ const event={...base,stage:'発生',evidence:'fixture-event'};
+ const rows=[event,event,{...base,stage:'承認',evidence:'fixture-review'},{...base,stage:'入金',currency:'JPY',amountMinor:123,evidence:'fixture-payment'}];
+ const read=async()=> (await (await get('/api/state')).json()).outcomes;
+ const preview=await post('outcomes/preview',{rows});
+ assert.equal(preview.recorded,3);assert.equal(preview.replayed,1);
+ assert.match(preview.previewToken,/^[a-f0-9]{64}$/);
+ assert.equal((await read()).length,0);
+ await post('outcomes/batch',{rows},409);
+ await post('outcomes/batch',{rows:rows.slice(1),previewToken:preview.previewToken},409);
+ assert.equal((await read()).length,0);
+ const applied=await Promise.all([1,2].map(()=>post('outcomes/batch',{rows,previewToken:preview.previewToken},[200,409])));
+ assert.equal(applied.filter(result=>result.recorded===3).length,1);
+ assert.equal(applied.filter(result=>typeof result.error==='string').length,1);
+ const saved=await read();
+ assert.equal(saved.length,1);
+ assert.deepEqual(saved[0].events.map(e=>e.stage),['発生','承認','入金']);
+ const replay=await post('outcomes/preview',{rows});
+ assert.equal(replay.recorded,0);
+ assert.equal((await post('outcomes/batch',{rows,previewToken:replay.previewToken})).replayed,4);
+});
+
+test('一括入力の途中で順序・形式が不正になるか台帳が変わると保存しない',async t=>{
+ const {post,get,close,connect}=await app(t);
+ const d=await accepted(post);
+ const first={draftId:d.id,sourceId:'BATCH-VALID-FIRST',kind:'申込み',stage:'発生',evidence:'fixture-only'};
+ const deposits={...first,stage:'入金',evidence:'fixture-credit',currency:'JPY',amountMinor:10};
+ const invalid=await post('outcomes/preview',{rows:[first,deposits]},409);
+ assert.match(invalid.error,/2行目/);
+ await post('outcomes/preview',{rows:[first,{...first,extra:'not-an-input'}]},400);
+ await post('outcomes/preview',{rows:Array(26).fill(first)},400);
+ const preview=await post('outcomes/preview',{rows:[first]});
+ await post('outcomes',{...first,sourceId:'OTHER-FIXTURE'});
+ await post('outcomes/batch',{rows:[first],previewToken:preview.previewToken},409);
+ const saved=(await (await get('/api/state')).json()).outcomes;
+ assert.deepEqual(saved.map(item=>item.sourceId),['OTHER-FIXTURE']);
+ const beforeRestart=await post('outcomes/preview',{rows:[first]});
+ await close();const reopened=await connect();
+ await reopened.post('outcomes/batch',{rows:[first],previewToken:beforeRestart.previewToken},409);
+ assert.equal((await (await reopened.get('/api/state')).json()).outcomes.length,1);
 });

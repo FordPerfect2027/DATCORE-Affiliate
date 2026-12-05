@@ -98,6 +98,49 @@ bind($('scope'),async(v,b)=>{
  if(generation===scopeReadGeneration)showCheck(c);
  if(b.value==='draft'){await api('drafts',v);await render();feedback('下書きを作成しました');}
 });
+let batchPreview,batchGeneration=0;
+function clearBatchPreview(){
+ batchGeneration++;
+ batchPreview=null;
+ $('batch-apply').disabled=true;
+ $('batch-summary').textContent='';
+}
+$('batch-json').addEventListener('input',clearBatchPreview);
+$('batch-example').addEventListener('click',()=>{
+ const draftId=$('approved').value;
+ if(!draftId){feedback('模擬承認済みの原稿を選択してください',true);return;}
+ const base={draftId,sourceId:'DUMMY-'+crypto.randomUUID().slice(0,8),kind:'購入'};
+ $('batch-json').value=JSON.stringify([
+  {...base,stage:'発生',evidence:'mock-purchase'},
+  {...base,stage:'承認',evidence:'mock-approval'},
+  {...base,stage:'入金',evidence:'mock-credit',amountMinor:100,currency:'JPY'}
+ ],null,2);
+ clearBatchPreview();
+});
+bind($('batch-form'),async(_values,button)=>{
+ const text=$('batch-json').value;
+ let rows;
+ try{rows=JSON.parse(text);}catch{clearBatchPreview();throw Error('JSON配列の形式を確認してください');}
+ if(button?.value!=='apply'){
+  clearBatchPreview();
+  const generation=batchGeneration;
+  const result=await api('outcomes/preview',{rows});
+  if(generation!==batchGeneration||$('batch-json').value!==text)return;
+  batchPreview={text,token:result.previewToken};
+  $('batch-apply').disabled=false;
+  $('batch-summary').textContent='未保存。新規 '+result.recorded+' 行、登録済み '+result.replayed+' 行。';
+ }else{
+  if(!batchPreview||batchPreview.text!==text)throw Error('最新の入力をプレビューしてください');
+  const previewToken=batchPreview.token;
+  clearBatchPreview();
+  const generation=batchGeneration;
+  try{
+   const result=await api('outcomes/batch',{rows,previewToken});
+   await render();
+   if(generation===batchGeneration)$('batch-summary').textContent='保存済み。新規 '+result.recorded+' 行、登録済み '+result.replayed+' 行。';
+  }catch(e){if(generation===batchGeneration)$('batch-summary').textContent='確定できませんでした。もう一度プレビューしてください。';throw e;}
+ }
+});
 bind($('record'),async(v)=>{const r=await api('outcomes',{...v,amountMinor:Number(v.amountMinor)});await render();feedback(r.replayed?'同じ記録が登録済みです。件数は増えていません。':'模擬成果を記録しました');});
 async function openReviewScope(scope){
  const form=$('scope');

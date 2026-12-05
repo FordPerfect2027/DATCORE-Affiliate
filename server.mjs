@@ -2,7 +2,7 @@ import http from 'node:http';
 import {readFileSync,writeFileSync,renameSync,mkdirSync} from 'node:fs';
 import {dirname,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {randomUUID} from 'node:crypto';
+import {createHmac,randomBytes,randomUUID,timingSafeEqual} from 'node:crypto';
 import {controls,summarize,newEvidence} from './evidence.mjs';
 import {makeWalletBridge} from './wallet-bridge.mjs';
 import {buildReviewQueue} from './review-queue.mjs';
@@ -42,6 +42,7 @@ function scope(state,b,clock=new Date(),scopeEvidence=state.evidence||[]) {
  return {status,confirmed,hardStatus,region,key,checks,history:summary.history};
 }
 const stages=['発生','承認','入金'];
+const batchFields=new Set(['draftId','sourceId','kind','stage','evidence','amountMinor','currency']);
 const site = {'/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],'/style.css':['style.css','text/css']};
 export function makeServer(file=resolve(process.env.DATCORE_DB||'data/mvp.json'),clock=()=>new Date(),options={}) {
  let db;
@@ -52,12 +53,46 @@ export function makeServer(file=resolve(process.env.DATCORE_DB||'data/mvp.json')
  db.evidence??=[];
  const wallet=makeWalletBridge({clock,fail,getState:()=>db,readBalance:options.readBalance});
  const now=()=>clock().toISOString();
+ const batchKey=randomBytes(32);
+ let revision=0;
+ const batchToken=rows=>createHmac('sha256',batchKey).update(JSON.stringify([revision,rows])).digest('hex');
+ function recordOutcome(next,b){
+  const d=next.drafts.find(x=>x.id===b.draftId);
+  if(!d||d.status!=='模擬承認済み'||!scope(next,d,clock()).confirmed) fail(409,'模擬承認済みの原稿が必要です');
+  const sourceId=field(b.sourceId,'事業者成果ID',100);
+  if(!/^[A-Za-z0-9._-]+$/.test(sourceId)) fail(400,'成果IDは半角の英数・._- を使用してください');
+  if(!stages.includes(b.stage)) fail(400,'成果段階が不正です');
+  const ref=field(b.evidence,'根拠参照',140);
+  const found=next.outcomes.find(x=>x.candidateId===d.candidateId&&x.sourceId===sourceId);
+  let amountMinor, currency;
+  if(b.stage==='入金'){
+   amountMinor=b.amountMinor;currency=b.currency;
+   if(!Number.isSafeInteger(amountMinor)||amountMinor<=0||!['JPY','USD','CAD','GBP','BRL','AUD'].includes(currency)) fail(400,'通貨と正の最小通貨単位を入力してください');
+  }
+  const event={stage:b.stage,evidence:ref,...(b.stage==='入金'?{amountMinor,currency}:{})};
+  if(found){
+   if(found.draftId!==d.id||(b.kind&&b.kind!==found.kind)) fail(409,'同じ事業者成果IDが別の原稿または成果種別で使用されています');
+   const old=found.events.find(x=>x.stage===b.stage);
+   if(old){
+    if(old.evidence!==ref||old.amountMinor!==amountMinor||old.currency!==currency) fail(409,'記録済みの段階と内容が異なります');
+    return {outcome:found,replayed:true};
+   }
+   if(stages[found.events.length]!==b.stage) fail(409,'発生 → 承認 → 入金の順に記録してください');
+   found.events.push({...event,at:now()});return {outcome:found,replayed:false};
+  } else {
+   if(b.stage!=='発生'||!['購入','申込み'].includes(b.kind)) fail(409,'購入・申込みの発生を先に記録してください');
+   const outcome={candidateId:d.candidateId,draftId:d.id,sourceId,kind:b.kind,events:[{...event,at:now()}]};
+   next.outcomes.push(outcome);return {outcome,replayed:false};
+  }
+ }
+
  function save(next){
   mkdirSync(dirname(file),{recursive:true});
   const tmp=file+'.'+randomUUID()+'.tmp';
   writeFileSync(tmp,JSON.stringify(next,null,2),{flag:'wx',mode:0o600});
   renameSync(tmp,file);
   db=next;
+  revision++;
  }
  return http.createServer(async(req,res)=>{
   const send=(status,body,type='application/json',extra={})=>{
@@ -88,7 +123,7 @@ export function makeServer(file=resolve(process.env.DATCORE_DB||'data/mvp.json')
     if(stem==='/api/affiliate/funnel.csv')return send(200,exportAffiliateFunnelCsv(state,filter),'text/csv',{'Content-Disposition':'attachment; filename="datcore-fixture-funnel.csv"'});
     return send(200,summarizeAffiliateFunnel(state,filter));
    }
-   const routes=['/api/check','/api/evidence','/api/candidates','/api/drafts','/api/submit','/api/review','/api/outcomes'];
+   const routes=['/api/check','/api/evidence','/api/candidates','/api/drafts','/api/submit','/api/review','/api/outcomes','/api/outcomes/preview','/api/outcomes/batch'];
    const walletAction=typeof path==='string'&&path.startsWith('/api/wallet/')?path.slice('/api/wallet/'.length):null;
    if(req.method!=='POST'||!(routes.includes(path)||walletAction)) fail(404,'機能はありません');
    if(req.headers.origin&&req.headers.origin!=='http://'+req.headers.host) fail(403,'同一オリジンのみ');
@@ -136,33 +171,29 @@ export function makeServer(file=resolve(process.env.DATCORE_DB||'data/mvp.json')
     }
     output=d;
    } else if(path==='/api/outcomes'){
-    const d=next.drafts.find(x=>x.id===b.draftId);
-    if(!d||d.status!=='模擬承認済み'||!scope(next,d,clock()).confirmed) fail(409,'模擬承認済みの原稿が必要です');
-    const sourceId=field(b.sourceId,'事業者成果ID',100);
-    if(!/^[A-Za-z0-9._-]+$/.test(sourceId)) fail(400,'成果IDは半角の英数・._- を使用してください');
-    if(!stages.includes(b.stage)) fail(400,'成果段階が不正です');
-    const ref=field(b.evidence,'根拠参照',140);
-    const found=next.outcomes.find(x=>x.candidateId===d.candidateId&&x.sourceId===sourceId);
-    let amountMinor, currency;
-    if(b.stage==='入金'){
-     amountMinor=b.amountMinor;currency=b.currency;
-     if(!Number.isSafeInteger(amountMinor)||amountMinor<=0||!['JPY','USD','CAD','GBP','BRL','AUD'].includes(currency)) fail(400,'通貨と正の最小通貨単位を入力してください');
+    output=recordOutcome(next,b);
+    if(output.replayed)return send(200,output);
+   } else if(path==='/api/outcomes/preview'||path==='/api/outcomes/batch'){
+    if(!Array.isArray(b.rows)||!b.rows.length||b.rows.length>25)fail(400,'1～25件の模擬成果行を指定してください');
+    const expected=batchToken(b.rows);
+    if(path==='/api/outcomes/batch'){
+     if(typeof b.previewToken!=='string'||!/^[a-f0-9]{64}$/.test(b.previewToken)||
+       !timingSafeEqual(Buffer.from(expected,'hex'),Buffer.from(b.previewToken,'hex')))fail(409,'入力または台帳が変わりました。もう一度プレビューしてください');
     }
-    const event={stage:b.stage,evidence:ref,...(b.stage==='入金'?{amountMinor,currency}:{})};
-    if(found){
-     if(found.draftId!==d.id||(b.kind&&b.kind!==found.kind)) fail(409,'同じ事業者成果IDが別の原稿または成果種別で使用されています');
-     const old=found.events.find(x=>x.stage===b.stage);
-     if(old){
-      if(old.evidence!==ref||old.amountMinor!==amountMinor||old.currency!==currency) fail(409,'記録済みの段階と内容が異なります');
-      return send(200,{outcome:found,replayed:true});
-     }
-     if(stages[found.events.length]!==b.stage) fail(409,'発生 → 承認 → 入金の順に記録してください');
-     found.events.push({...event,at:now()});output={outcome:found,replayed:false};
-    } else {
-     if(b.stage!=='発生'||!['購入','申込み'].includes(b.kind)) fail(409,'購入・申込みの発生を先に記録してください');
-     const outcome={candidateId:d.candidateId,draftId:d.id,sourceId,kind:b.kind,events:[{...event,at:now()}]};
-     next.outcomes.push(outcome);output={outcome,replayed:false};
-    }
+    const results=b.rows.map((row,i)=>{
+     try{
+      if(!row||typeof row!=='object'||Array.isArray(row)||Object.keys(row).some(k=>!batchFields.has(k)))fail(400,'模擬成果の項目を確認してください');
+      if(!['購入','申込み'].includes(row.kind))fail(400,'成果種別を確認してください');
+      if(row.stage!=='入金'&&(row.amountMinor!==undefined||row.currency!==undefined))fail(400,'通貨・入金額は入金行だけに指定できます');
+      const result=recordOutcome(next,row);
+      return {row:i+1,stage:row.stage,replayed:result.replayed};
+     }catch(e){if(!e.status)throw e;fail(e.status,(i+1)+'行目: '+e.message);}
+    });
+    const recorded=results.filter(row=>!row.replayed).length;
+    const summary={fixture:true,recorded,replayed:results.length-recorded,results};
+    if(path==='/api/outcomes/preview')return send(200,{...summary,previewToken:expected});
+    if(!recorded)return send(200,summary);
+    output=summary;
    }
    save(next);return send(200,output);
   }catch(e){if(!e.status)console.error(e);if(!res.headersSent)send(e.status||500,{error:e.status?e.message:'保存または処理に失敗しました'});}
