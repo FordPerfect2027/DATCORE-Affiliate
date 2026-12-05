@@ -42,14 +42,14 @@ function scope(state,b,clock=new Date()) {
 const stages=['発生','承認','入金'];
 const now=()=>new Date().toISOString();
 const site = {'/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],'/style.css':['style.css','text/css']};
-export function makeServer(file=resolve(process.env.DATCORE_DB||'data/mvp.json'),clock=()=>new Date()) {
+export function makeServer(file=resolve(process.env.DATCORE_DB||'data/mvp.json'),clock=()=>new Date(),options={}) {
  let db;
  try{db=JSON.parse(readFileSync(file,'utf8'));}catch(e){
   if(e.code!=='ENOENT') throw e;
   db={candidates:sample,drafts:[],outcomes:[]};
  }
  db.evidence??=[];
- const wallet=makeWalletBridge({clock,fail,getState:()=>db});
+ const wallet=makeWalletBridge({clock,fail,getState:()=>db,readBalance:options.readBalance});
  function save(next){
   mkdirSync(dirname(file),{recursive:true});
   const tmp=file+'.'+randomUUID()+'.tmp';
@@ -79,7 +79,7 @@ export function makeServer(file=resolve(process.env.DATCORE_DB||'data/mvp.json')
    for await(const buf of req){raw+=buf;if(raw.length>16000) fail(413,'入力が大きすぎます');}
    let b;try{b=JSON.parse(raw);}catch{fail(400,'JSONが不正です');}
    if(!b||typeof b!=='object'||Array.isArray(b)) fail(400,'入力形式を確認してください');
-   if(walletAction)return send(200,wallet(walletAction,b));
+   if(walletAction)return send(200,await wallet(walletAction,b));
    if(path==='/api/check') return send(200,scope(db,b,clock()));
    const next=structuredClone(db);
    let output;

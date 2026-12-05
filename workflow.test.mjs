@@ -6,11 +6,11 @@ import {join} from 'node:path';
 import {once} from 'node:events';
 import {makeServer} from './server.mjs';
 
-async function app(t,clock){
+async function app(t,clock,options){
  const dir=mkdtempSync(join(tmpdir(),'datcore-')),file=join(dir,'db.json');
  const servers=[];
  async function connect(){
-  const server=makeServer(file,clock);servers.push(server);
+  const server=makeServer(file,clock,options);servers.push(server);
   server.listen(0,'127.0.0.1');await once(server,'listening');
   const url='http://127.0.0.1:'+server.address().port;
   const get=async(path)=>fetch(url+path);
@@ -154,4 +154,42 @@ test('Walletの許可と実行を分離し、別資産・別用途・Mainnet・�
  }
  await close();
  await (await connect()).post(prefix+read,{...dat,grantId:snapshot.id},403);
+});
+
+test('Walletの模擬成果を言語別に集計し、成果IDやレビュー情報は返さない',async t=>{
+ const {post}=await app(t);
+ for(const [lang,kind] of [['ja','購入'],['en','申込み']]){
+  const d=await accepted(post,{...demo,lang});
+  const e={draftId:d.id,sourceId:'HIDDEN-'+lang,kind,evidence:'HIDDEN-REPORT'};
+  await post('outcomes',{...e,stage:'発生'});
+  if(lang==='ja')await post('outcomes',{...e,stage:'承認'});
+ }
+ const scope={token:'DAT',kind:'affiliate.snapshot',chainId:84532};
+ const g=await post('wallet/acceptProposalGrant',{...scope,consent:true});
+ const {snapshot}=await post('wallet/readProposalContext',{...scope,grantId:g.id});
+ assert.deepEqual(snapshot.outcomes,{'発生':2,'承認':1,'入金':0});
+ assert.deepEqual(snapshot.groups,[
+  {region:'ZZ-DEMO',medium:'web',lang:'en',outcomes:{'発生':1,'承認':0,'入金':0}},
+  {region:'ZZ-DEMO',medium:'web',lang:'ja',outcomes:{'発生':1,'承認':1,'入金':0}}
+ ]);
+ assert.doesNotMatch(JSON.stringify(snapshot),/HIDDEN|reviewer|draftId/);
+});
+
+test('読み取り中に期限切れとなった結果と範囲外の数値を拒否',async t=>{
+ let instant=new Date('2026-12-06T12:00:00Z'),answer,begin;
+ let started=new Promise(resolve=>{begin=resolve;});
+ const readBalance=()=>new Promise(resolve=>{answer=resolve;begin();});
+ const {post}=await app(t,()=>instant,{readBalance});
+ const scope={token:'DAT',kind:'token.balance',chainId:84532};
+ const getGrant=async()=>post('wallet/acceptProposalGrant',{...scope,consent:true});
+ const first=await getGrant();
+ const p1=post('wallet/readProposalContext',{...scope,grantId:first.id},403);
+ p1.catch(()=>{});
+ await started;instant=new Date('2026-12-06T12:05:00Z');
+ answer('1');await p1;
+ started=new Promise(resolve=>{begin=resolve;});
+ const second=await getGrant();
+ const p2=post('wallet/readProposalContext',{...scope,grantId:second.id},502);
+ p2.catch(()=>{});
+ await started;answer(String(2n**256n));await p2;
 });

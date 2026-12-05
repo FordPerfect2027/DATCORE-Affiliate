@@ -1,15 +1,15 @@
-# DATCORE 多言語アフィリエイト・テストネット v0.2
+# DATCORE 多言語アフィリエイト・テストネット v0.3
 
 社内試作。既存ThreeCore Wallet、GitHub、Windows側既存ファイルは変更しない。外部通信、事業者への申請、公開、送金、賭け、購入、APIキーは不要。Node.js 20以上のみ。本体の依存パッケージはゼロ。
 
 ## Windowsで起動
 
-ZIPを既存READMEのあるフォルダとは別の新しいサブフォルダとして展開してください。例えば親フォルダを `C:\Users\aseet\DATCORE-Affiliate` として解凍すると `DATCORE-Testnet-v0.2` ができます。
+ZIPを既存READMEのあるフォルダとは別の新しいサブフォルダとして展開してください。例えば親フォルダを `C:\Users\aseet\DATCORE-Affiliate` として解凍すると `DATCORE-Affiliate-main` ができます。
 
 PowerShellで以下を実行します。
 
 ```powershell
-Set-Location 'C:\Users\aseet\DATCORE-Affiliate\DATCORE-Testnet-v0.2'
+Set-Location 'C:\Users\aseet\DATCORE-Affiliate\DATCORE-Affiliate-main'
 npm start
 ```
 
@@ -33,7 +33,7 @@ npm start
 
 ## テスト
 
-`npm test` で依存なしのAPIテスト6本。checks/browser-check.mjs は Playwright と Chromium が別途利用できる環境での任意の画面試験用。市場調査は同梱の DATCORE-Market-Review.md。
+`npm test` で依存なしのAPIテスト8本。checks/browser-check.mjs は Playwright と Chromium が別途利用できる環境での任意の画面試験用。市場調査は同梱の DATCORE-Market-Review.md。
 
 ## v0.2 新機能
 
@@ -44,3 +44,15 @@ npm start
 - 今回は以前の報告を参照し、公開READMEを読み取り確認。Windowsにある過去の最新検証コピーとの接続試験は未実施。正本・未コミット差分には触れず、実ファイルに接続できた時点で、隔離コピーでセッションと許可の形式を照合する。
 
 関連資料：[ThreeCore Wallet 公開README](https://github.com/FordPerfect2027/ThreeCore-Wallet)／[既存の技術調査ダッシュボード](https://threecore-wallet-research.kurodamasashi1961.chatgpt.site)
+
+
+## v0.3 — ThreeCore Wallet 読み取り互換性と成果内訳
+
+- Walletの模擬成果集計に、国・地域、媒体、原稿言語ごとの発生・承認・入金件数を追加しました。成果ID、原稿、確認者名をWallet集計に含めません。
+- 既存Walletの読み取り専用スコープが、DATCOREの模擬残高読み取りに使えるかを任意の互換テストで確認できます。通常起動は従来どおり独立して動作します。
+
+```powershell
+npm run test:threecore -- 'C:\path\to\trusted-ThreeCore-Wallet-checkout'
+```
+
+互換テストは指定した信頼済みソースの `src/wallet-read-scope.js` を読み込み、3資産の模擬残高と、読み取り途中で許可を解除したときの取消を検証します。ローカルHTTPとダミー値のみを使用し、旧Walletは変更しません。既存の提案発行・認証・外部RPCとは接続していません。署名、支払い、実Wallet操作、ブロックチェーンへのデプロイ、PQC署名実装は含みません。

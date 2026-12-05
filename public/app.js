@@ -84,7 +84,7 @@ bind($('evidence'),async v=>{
  await api('evidence',{...target,...v});
  showCheck(await api('check',values($('scope'))));feedback('根拠を台帳に追記しました');
 });
-let grant;
+let grant, walletGeneration=0;
 function walletView(message){
  $('walletResult').textContent=message;
  for(const button of $('walletForm').querySelectorAll('button:not([value=grant])'))button.disabled=!grant;
@@ -93,29 +93,37 @@ async function revokeGrant(){
  const old=grant;grant=null;walletView('読み取り未許可');
  if(old)await api('wallet/revokeProposalGrant',{grantId:old.id});
 }
-$('walletForm').onchange=()=>{revokeGrant().catch(e=>feedback(e.message,true));};
+$('walletForm').onchange=()=>{walletGeneration++;revokeGrant().catch(e=>feedback(e.message,true));};
 bind($('walletForm'),async(v,b)=>{
  const scope={...v,chainId:84532};
  if(b.value==='grant'){
+  const generation=++walletGeneration;
   await revokeGrant();
+  if(generation!==walletGeneration)return;
   const issued=await api('wallet/acceptProposalGrant',{...scope,consent:true});
   const selected=values($('walletForm'));
-  if(selected.token!==v.token||selected.kind!==v.kind){
+  if(generation!==walletGeneration||selected.token!==v.token||selected.kind!==v.kind){
    await api('wallet/revokeProposalGrant',{grantId:issued.id});return;
   }
   grant=issued;walletView(v.token+' / '+v.kind+' を許可しました。読み取りはまだ実行していません。');
  } else if(b.value==='revoke'){
-  await revokeGrant();walletView('許可を解除しました。');
+  const generation=++walletGeneration;
+  await revokeGrant();if(generation===walletGeneration)walletView('許可を解除しました。');
  } else {
   const current=grant;
   if(!current)return;
   try{
    const r=await api('wallet/readProposalContext',{...scope,grantId:current.id});
-   if(grant===current)walletView(JSON.stringify(r.snapshot,null,2));
+   if(grant===current)walletView(formatSnapshot(r.snapshot));
   }catch(e){
    if(grant===current){grant=null;walletView('読み取り不可。必要に応じて再許可してください。');}
    throw e;
   }
  }
 });
+function formatSnapshot(snapshot){
+ if(snapshot.balanceRaw!==undefined)return '模擬残高（最小単位） '+snapshot.balanceRaw;
+ const line=o=>Object.entries(o).map(([stage,count])=>stage+' '+count+'件').join(' / ');
+ return ['模擬成果合計　'+line(snapshot.outcomes),...snapshot.groups.map(g=>g.region+' / '+g.medium+' / '+g.lang+'　'+line(g.outcomes))].join('\n');
+}
 render().catch(err=>feedback(err.message,true));
