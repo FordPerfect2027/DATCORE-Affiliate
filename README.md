@@ -1,4 +1,4 @@
-# DATCORE 多言語アフィリエイト・テストネット v0.3
+# DATCORE 多言語アフィリエイト・テストネット v0.4
 
 社内試作。既存ThreeCore Wallet、GitHub、Windows側既存ファイルは変更しない。外部通信、事業者への申請、公開、送金、賭け、購入、APIキーは不要。Node.js 20以上のみ。本体の依存パッケージはゼロ。
 
@@ -33,7 +33,7 @@ npm start
 
 ## テスト
 
-`npm test` で依存なしのAPIテスト8本。checks/browser-check.mjs は Playwright と Chromium が別途利用できる環境での任意の画面試験用。市場調査は同梱の DATCORE-Market-Review.md。
+`npm test` で依存なしのAPIテスト12本（ML-DSA未対応のNodeでは関連1本をスキップ）。checks/browser-check.mjs は Playwright と Chromium が別途利用できる環境での任意の画面試験用。市場調査は同梱の DATCORE-Market-Review.md。
 
 ## v0.2 新機能
 
@@ -56,3 +56,14 @@ npm run test:threecore -- 'C:\path\to\trusted-ThreeCore-Wallet-checkout'
 ```
 
 互換テストは指定した信頼済みソースの `src/wallet-read-scope.js` を読み込み、3資産の模擬残高と、読み取り途中で許可を解除したときの取消を検証します。ローカルHTTPとダミー値のみを使用し、旧Walletは変更しません。既存の提案発行・認証・外部RPCとは接続していません。署名、支払い、実Wallet操作、ブロックチェーンへのデプロイ、PQC署名実装は含みません。
+
+
+## v0.4 — 署名方式の切り替えをオフラインで検証
+
+Node.js 24.6以上でML-DSAを利用できるビルドを使い、`npm run test:pqc` を実行します。通常のアプリ起動にML-DSAは必須ではありません。このコマンドは架空の成果件数だけを使い、Ed25519、ML-DSA-65、両方を必須とする試験プロファイルを検証します。
+
+- 確認する側が方式と信頼済み公開鍵を指定します。受け取ったデータから方式や鍵を選びません。併用プロファイルは署名片方への切り下げを拒否します。
+- 署名対象は既定の架空地域・媒体と模擬件数のみ。用途識別子、署名方式、照合値を結び付けます。照合値の一致はチェックしますが、使用済み照合値の永続管理や本番のリプレイ防止は未実装です。
+- 鍵は試験プロセスのメモリ上で一時生成し、保存も公開もしません。HTTPで署名する機能、実Wallet・EVM署名、耐量子版Wallet、NISTによる製品認証は含みません。既存トークンや契約は変更しません。
+
+参考：[NIST FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)／[Node.js の crypto API](https://nodejs.org/api/crypto.html#cryptogeneratekeypairtype-options-callback)
