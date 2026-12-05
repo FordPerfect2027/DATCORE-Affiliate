@@ -1,4 +1,4 @@
-# DATCORE 多言語アフィリエイト・テストネット v0.8
+# DATCORE 多言語アフィリエイト・テストネット v0.9
 
 社内試作。既存ThreeCore Wallet、GitHub、Windows側既存ファイルは変更しない。外部通信、事業者への申請、公開、送金、賭け、購入、APIキーは不要。Node.js 20以上のみ。本体の依存パッケージはゼロ。
 
@@ -33,7 +33,7 @@ npm start
 
 ## テスト
 
-`npm test` で依存なしのAPIテスト19本（ML-DSA未対応のNodeでは関連4本をスキップ）。checks/browser-check.mjs は Playwright と Chromium が別途利用できる環境での任意の画面試験用。市場調査は同梱の DATCORE-Market-Review.md。
+`npm test` で依存なしのAPIテスト20本（ML-DSA未対応のNodeでは関連5本をスキップ）。checks/browser-check.mjs は Playwright と Chromium が別途利用できる環境での任意の画面試験用。市場調査は同梱の DATCORE-Market-Review.md。
 
 ## v0.2 新機能
 
@@ -102,3 +102,15 @@ npm run history:archive -- verify-extension .\fixture-history-series\records.jso
 `create-series` は固定の0件データではなく、一時領域に閉じたローカルアプリを起動し、ダミー原稿の承認、購入の発生・承認・入金、別言語の申込みを順に記録します。明示的な模擬読み取り許可の下で、DATの集計結果だけを取り出して署名履歴へ書き出します。成果の再送が件数を増やさないことも検証します。
 
 固定のダミーデータのみを使い、既存のデータベースや実ウォレットには接続しません。外部との通信・資金移動はなく、試験終了時に一時保存領域は消去します。書き出しには、成果ID、担当者名、原稿本文、根拠メモ、秘密鍵は含まれません。
+
+## v0.9 — 検証済みの地点を次回も使う
+
+```powershell
+npm run history:archive -- init-state .\verifier-state .\fixture-history-series\previous-records.json .\fixture-history-series\previous-trust.json PASTE_PREVIOUS_TRUST_SHA256
+npm run history:archive -- advance-state .\verifier-state .\fixture-history-series\records.json .\fixture-history-series\trust.json PASTE_NEXT_TRUST_SHA256
+npm run history:archive -- state-status .\verifier-state
+```
+
+初回は検証済み地点だけをローカルに保存します。再実行時は保存済み地点を読み込み、外部から受け取った最新側の信頼ファイルを独立に照合してから、追記分が正しい場合に限り更新します。同時更新はロックで保護し、一時ファイルに書いてから置き換えます。古い履歴や検証エラーでは保管済み地点を変更しません。
+
+状態ディレクトリは検証者が管理する信頼できるローカル領域に置きます。その領域自体を上書きできる相手やバックアップの巻き戻しに対する保証はありません。異常終了後にロックが残ったときは、別の更新処理がないと確認してから復旧します。実運用の時刻証明や鍵管理には使用しません。

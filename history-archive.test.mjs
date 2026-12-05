@@ -1,8 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {generateKeyPairSync} from 'node:crypto';
-import {spawnSync} from 'node:child_process';
-import {mkdtempSync,writeFileSync,readFileSync,rmSync,readdirSync} from 'node:fs';
+import {spawn,spawnSync} from 'node:child_process';
+import {mkdtempSync,writeFileSync,readFileSync,rmSync,readdirSync,existsSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
@@ -63,4 +63,48 @@ test('別プロセスで耐量子移行をまたぐ追記を検証し、巻き�
  assert.match(extend(two.records,one.old,one.before,two.current,two.after).stderr,/HISTORY_EXTENSION_FAILED/);
  assert.match(extend(one.records,one.old,one.after,one.current,one.after).stderr,/TRUST_SHA256_MISMATCH/);
  assert.equal(run('verify',one.records,one.current,one.after).status,0);
+});
+
+test('ローカルの検証済み地点を次回も使い、同時更新・巻き戻し・不正ファイルを拒否',{skip:!pq},async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'datcore-pqc-local-state-'));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const dataset=join(dir,'series'),state=join(dir,'verifier');
+ const made=run('create-series',dataset);
+ assert.equal(made.status,0,made.stderr);
+ const previous=made.stdout.match(/^Previous trust SHA-256: ([a-f0-9]{64})$/m)?.[1];
+ const next=made.stdout.match(/^Trust SHA-256: ([a-f0-9]{64})$/m)?.[1];
+ assert.ok(previous&&next);
+ const oldArgs=[join(dataset,'previous-records.json'),join(dataset,'previous-trust.json'),previous];
+ const newArgs=[join(dataset,'records.json'),join(dataset,'trust.json'),next];
+ const original=run('init-state',state,...oldArgs);assert.equal(original.status,0,original.stderr);
+ const statePath=join(state,'checkpoint.json');
+ const before=readFileSync(statePath);
+ assert.equal(JSON.parse(run('state-status',state).stdout).checkpoint.count,1);
+ assert.notEqual(run('init-state',state,...newArgs).status,0);
+ assert.notEqual(run('advance-state',state,...newArgs.slice(0,2),'0'.repeat(64)).status,0);
+ assert.deepEqual(readFileSync(statePath),before);
+ const lockPath=join(state,'.advance.lock');
+ writeFileSync(lockPath,'',{flag:'wx'});
+ assert.match(run('advance-state',state,...newArgs).stderr,/LOCAL_STATE_LOCKED/);
+ assert.deepEqual(readFileSync(statePath),before);
+ rmSync(lockPath);
+ function launch(){
+  return new Promise((resolve,reject)=>{
+   const child=spawn(process.execPath,[cli,'advance-state',state,...newArgs],{stdio:['ignore','ignore','pipe']});
+   let stderr='';
+   const timeout=setTimeout(()=>{child.kill();reject(Error('CLI timed out'));},12000);
+   child.stderr.on('data',chunk=>{stderr+=chunk;});
+   child.once('error',e=>{clearTimeout(timeout);reject(e);});
+   child.once('close',status=>{clearTimeout(timeout);resolve({status,stderr});});
+  });
+ }
+ const outcomes=await Promise.all([launch(),launch()]);
+ assert.equal(outcomes.filter(r=>r.status===0).length,1);
+ assert.match(outcomes.find(r=>r.status!==0).stderr,/LOCAL_STATE_LOCKED|HISTORY_EXTENSION_FAILED/);
+ const after=readFileSync(statePath);
+ assert.equal(JSON.parse(after).checkpoint.count,4);
+ assert.match(run('advance-state',state,...oldArgs).stderr,/HISTORY_EXTENSION_FAILED/);
+ assert.deepEqual(readFileSync(statePath),after);
+ assert.equal(existsSync(lockPath),false);
+ assert.deepEqual(readdirSync(state),['checkpoint.json']);
 });

@@ -4,11 +4,12 @@ import {join} from 'node:path';
 import {createFixtureHistory} from '../fixture-history.mjs';
 import {createEphemeralFixtureKeys} from '../fixture-receipt.mjs';
 import {collectWorkflowSnapshots} from './workflow-fixture.mjs';
+import {initializeState,advanceState,stateStatus} from './history-local-state.mjs';
 
 const profile=['classical','dual-required','pqc-required'];
 const schema='datcore-fixture-history-portable-v1';
 const limit=4*1024*1024;
-const usage='Usage: history:archive -- create|create-series <new-dir> | verify <records> <trust> <trust-sha256> | verify-extension <records> <previous-trust> <previous-sha256> <next-trust> <next-sha256>';
+const usage='Usage: history:archive -- create|create-series <new-dir> | verify <records> <trust> <trust-sha256> | verify-extension <records> <previous-trust> <previous-sha256> <next-trust> <next-sha256> | init-state|advance-state <state-dir> <records> <trust> <trust-sha256> | state-status <state-dir>';
 const fixture={fixture:true,outcomes:{'発生':0,'承認':0,'入金':0},groups:[]};
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const encode=value=>Buffer.from(JSON.stringify(value)+'\n','utf8');
@@ -106,11 +107,25 @@ function verifyExtension(recordsPath,previousTrustPath,previousPin,nextTrustPath
  if(!history.verifyExtension(records,previous,checkpoint))throw Error('FIXTURE_HISTORY_EXTENSION_FAILED');
  console.log('Verified append-only extension: '+previous.count+' -> '+checkpoint.count+' fixture records.');
 }
+function readLocalState(path){return decode(readBounded(path,4096));}
+function initLocal(dir,recordsPath,trustPath,pin){
+ const {history,checkpoint}=loadTrust(trustPath,pin),records=loadRecords(recordsPath);
+ const state=initializeState(dir,history,records,checkpoint,pin);
+ console.log('Initialized local checkpoint at '+state.checkpoint.count+' fixture records.');
+}
+function advanceLocal(dir,recordsPath,trustPath,pin){
+ const {history,checkpoint}=loadTrust(trustPath,pin),records=loadRecords(recordsPath);
+ const {previous,next}=advanceState(dir,readLocalState,history,records,checkpoint,pin);
+ console.log('Advanced local checkpoint: '+previous.checkpoint.count+' -> '+next.checkpoint.count+' fixture records.');
+}
 try{
  const args=process.argv.slice(2);
  if(args[0]==='create'&&args.length===2)await create(args[1]);
  else if(args[0]==='create-series'&&args.length===2)await create(args[1],true);
  else if(args[0]==='verify'&&args.length===4)verifyRecords(...args.slice(1));
  else if(args[0]==='verify-extension'&&args.length===6)verifyExtension(...args.slice(1));
+ else if(args[0]==='init-state'&&args.length===5)initLocal(...args.slice(1));
+ else if(args[0]==='advance-state'&&args.length===5)advanceLocal(...args.slice(1));
+ else if(args[0]==='state-status'&&args.length===2)console.log(JSON.stringify(stateStatus(args[1],readLocalState)));
  else throw Error(usage);
 }catch(e){console.error(e.message);process.exitCode=1;}
