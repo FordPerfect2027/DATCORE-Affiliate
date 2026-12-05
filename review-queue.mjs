@@ -8,16 +8,16 @@ export function buildReviewQueue(state,inspect){
   if(!candidate||candidate.id==='demo')return;
   const key=Object.fromEntries(scopeFields.map(k=>[k,item[k]]));
   const id=JSON.stringify(scopeFields.map(k=>key[k]));
-  if(!scopes.has(id))scopes.set(id,{key,name:candidate.name,reviewPending:0});
+  if(!scopes.has(id))scopes.set(id,{key,name:candidate.name,reviewPending:0,evidence:[]});
   return scopes.get(id);
  }
- for(const evidence of state.evidence??[])add(evidence);
+ for(const evidence of state.evidence??[]){const item=add(evidence);if(item)item.evidence.push(evidence);}
  for(const draft of state.drafts){
   const item=add(draft);
   if(item&&draft.status==='承認待ち')item.reviewPending++;
  }
- return [...scopes.values()].map(({key,name,reviewPending})=>{
-  const {status,checks}=inspect(key),values=Object.values(checks);
+ return [...scopes.values()].map(({key,name,reviewPending,evidence})=>{
+  const {status,checks}=inspect(key,evidence),values=Object.values(checks);
   const confirmed=values.filter(item=>item.status==='確認済み');
   return {key,name,status,reviewPending,confirmed:confirmed.length,total:values.length,
    missing:values.filter(item=>item.status==='未確認').length,

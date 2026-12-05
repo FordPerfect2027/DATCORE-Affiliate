@@ -22,7 +22,7 @@ function field(x,label,max=120){
  if(typeof x!=='string'||!x.trim()||x.trim().length>max) fail(400,label+'を確認してください');
  return x.trim();
 }
-function scope(state,b,clock=new Date()) {
+function scope(state,b,clock=new Date(),scopeEvidence=state.evidence||[]) {
  const c=state.candidates.find(x=>x.id===b.candidateId);
  if(!c) fail(404,'候補が見つかりません');
  const region=field(b.region,'対象地域',30).toUpperCase();
@@ -31,7 +31,7 @@ function scope(state,b,clock=new Date()) {
  const confirmed=!excluded&&c.id==='demo'&&b.medium==='web';
  const hardStatus=excluded?'対象外':confirmed?'確認済み（模擬）':null;
  const key={candidateId:c.id,region,medium:b.medium,lang:b.lang};
- const summary=summarize(state.evidence||[],key,clock);
+ const summary=summarize(scopeEvidence,key,clock);
  const checks=hardStatus?Object.fromEntries(Object.entries(controls).map(([k,label])=>[k,{label,status:hardStatus}])):summary.checks;
  let status=hardStatus;
  if(!status){
@@ -83,7 +83,7 @@ export function makeServer(file=resolve(process.env.DATCORE_DB||'data/mvp.json')
     if(stem==='/api/dashboard'){
      const timestamp=clock();
      return send(200,{state:{candidates:state.candidates,drafts:state.drafts,outcomes:state.outcomes},
-      funnel:summarizeAffiliateFunnel(state,filter),reviewQueue:buildReviewQueue(state,key=>scope(state,key,timestamp))});
+      funnel:summarizeAffiliateFunnel(state,filter),reviewQueue:buildReviewQueue(state,(key,history)=>scope(state,key,timestamp,history))});
     }
     if(stem==='/api/affiliate/funnel.csv')return send(200,exportAffiliateFunnelCsv(state,filter),'text/csv',{'Content-Disposition':'attachment; filename="datcore-fixture-funnel.csv"'});
     return send(200,summarizeAffiliateFunnel(state,filter));
