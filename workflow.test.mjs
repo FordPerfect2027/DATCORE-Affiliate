@@ -1,0 +1,157 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {once} from 'node:events';
+import {makeServer} from './server.mjs';
+
+async function app(t,clock){
+ const dir=mkdtempSync(join(tmpdir(),'datcore-')),file=join(dir,'db.json');
+ const servers=[];
+ async function connect(){
+  const server=makeServer(file,clock);servers.push(server);
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  const url='http://127.0.0.1:'+server.address().port;
+  const get=async(path)=>fetch(url+path);
+  const post=async(path,data,status=200,headers={})=>{
+   const r=await fetch(url+'/api/'+path,{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(data)});
+   const result=await r.json();assert.equal(r.status,status,JSON.stringify(result));return result;
+  };
+  return {get,post,close:()=>new Promise(resolve=>server.close(resolve))};
+ }
+ t.after(async()=>{for(const s of servers)if(s.listening)await new Promise(resolve=>s.close(resolve));rmSync(dir,{recursive:true,force:true});});
+ return {...await connect(),connect};
+}
+const demo={candidateId:'demo',region:'ZZ-DEMO',medium:'web',lang:'ja'};
+const reviewer={reviewer:'テスト担当',note:'架空条件レビュー',decision:'承認'};
+async function accepted(post,scope=demo){
+ const d=await post('drafts',scope);
+ await post('submit',{draftId:d.id,body:d.body});
+ await post('review',{...reviewer,draftId:d.id});
+ return d;
+}
+test('起動、静的画面、12候補、未確認候補の登録、外部オリジン拒否',async t=>{
+ const {get,post}=await app(t);
+ const home=await get('/');assert.equal(home.status,200);assert.match(await home.text(),/多言語アフィリエイト/);
+ assert.equal((await get('/app.js')).status,200);assert.equal((await get('/style.css')).status,200);
+ assert.equal((await (await get('/api/state')).json()).candidates.length,12);
+ const c=await post('candidates',{name:'追加候補',region:'US-NY',kind:'宝くじ',note:'根拠未確認',confirmed:true});
+ assert.equal((await post('check',{...demo,candidateId:c.id,region:'US-NY'})).status,'未確認');
+ await post('candidates',{name:'注入',region:'ZZ-DEMO',kind:'テスト',note:'テスト'},400);
+ await post('check',demo,403,{Origin:'https://other.invalid'});
+});
+test('言語・対象地域・媒体を分離し、対象外と未確認を止める',async t=>{
+ const {post}=await app(t);
+ const gb={...demo,candidateId:'gb-bet365',region:'GB',lang:'ja'};
+ assert.equal((await post('check',gb)).status,'未確認');
+ assert.equal((await post('check',{...gb,region:'JP'})).status,'対象外');
+ assert.equal((await post('check',{...gb,medium:'x'})).status,'対象外');
+ assert.equal((await post('check',{...demo,medium:'video'})).status,'未確認');
+ await post('drafts',{...demo,candidateId:'jp-illegal',region:'JP'},409);
+ const d=await post('drafts',{...gb,confirmed:true});
+ await post('submit',{draftId:d.id});
+ await post('review',{...reviewer,draftId:d.id},409);
+ await post('publish',{draftId:d.id},404);
+});
+test('3言語、レビュー前承認拒否、差戻し、再提出、レビュー履歴',async t=>{
+ const {post}=await app(t);
+ for(const [lang,pattern] of [['ja',/架空/],['en',/fictional/],['pt-BR',/fictício/]]){
+  const d=await post('drafts',{...demo,lang});assert.match(d.body,pattern);
+  await post('review',{...reviewer,draftId:d.id},409);
+  await post('submit',{draftId:d.id});
+  await post('review',{...reviewer,draftId:d.id,reviewer:''},400);
+  await post('review',{...reviewer,draftId:d.id,decision:'差戻し'});
+  await post('submit',{draftId:d.id,body:'review revision'});
+  const done=await post('review',{...reviewer,draftId:d.id});
+  assert.equal(done.status,'模擬承認済み');assert.equal(done.reviews.length,2);
+  await post('submit',{draftId:d.id,body:'change after approval'},409);
+ }
+});
+test('成果の順序・重複・別原稿・矛盾・入金額・再起動後の永続化',async t=>{
+ const {post,close,connect}=await app(t);
+ const unapproved=await post('drafts',demo);
+ const d=await accepted(post),d2=await accepted(post,{...demo,lang:'en'});
+ const e={draftId:d.id,sourceId:'TX-1',kind:'申込み',stage:'発生',evidence:'mock-1'};
+ await post('outcomes',{...e,draftId:unapproved.id},409);
+ await post('outcomes',{...e,stage:'承認'},409);
+ const replays=await Promise.all([post('outcomes',e),post('outcomes',e)]);
+ assert.equal(replays.filter(r=>r.replayed).length,1);
+ await post('outcomes',{...e,draftId:d2.id},409);
+ await post('outcomes',{...e,evidence:'conflict'},409);
+ await post('outcomes',{...e,stage:'入金',currency:'JPY',amountMinor:5},409);
+ await post('outcomes',{...e,stage:'承認',evidence:'mock-2'});
+ await post('outcomes',{...e,stage:'入金',currency:'JPY',amountMinor:1.2},400);
+ const paid={...e,stage:'入金',evidence:'mock-3',currency:'JPY',amountMinor:100};
+ await post('outcomes',paid);
+ await close();
+ const restarted=await connect();
+ const db=await (await restarted.get('/api/state')).json();
+ assert.equal(db.outcomes.length,1);assert.deepEqual(db.outcomes[0].events.map(i=>i.stage),['発生','承認','入金']);
+ assert.equal((await restarted.post('outcomes',paid)).replayed,true);
+});
+
+test('根拠の範囲、7項目すべて記録後も実承認拒否、JST期限・再確認・履歴',async t=>{
+ let instant=new Date('2026-12-06T14:59:59Z');
+ const {post,close,connect}=await app(t,()=>instant);
+ const scope={candidateId:'jp-toto',region:'JP',medium:'web',lang:'ja'};
+ const e={...scope,criterion:'legal',decision:'確認済み',source:'https://example.invalid/rule',reviewer:'模擬審査',note:'期限テスト用の架空根拠',confirmedOn:'2026-12-06',validThrough:'2026-12-06'};
+ await post('evidence',{...e,source:'javascript:alert(1)'},400);
+ await post('evidence',{...e,validThrough:'2026-02-30'},400);
+ await post('evidence',{...e,confirmedOn:'2026-12-07',validThrough:'2026-12-07'},400);
+ await post('evidence',{...e,region:'GB'},409);
+ await post('evidence',{...e,...demo},409);
+ for(const criterion of ['legal','corp','region','age','media','ai','payment'])await post('evidence',{...e,criterion});
+ assert.equal((await post('check',scope)).status,'根拠記録済み・実案件承認不可');
+ assert.equal((await post('check',{...scope,medium:'x'})).history.length,0);
+ assert.equal((await post('check',{...scope,lang:'en'})).history.length,0);
+ const d=await post('drafts',scope);await post('submit',{draftId:d.id});
+ await post('review',{...reviewer,draftId:d.id},409);
+ instant=new Date('2026-12-06T15:00:00Z');
+ assert.equal((await post('check',scope)).status,'期限切れ・要再確認');
+ await post('evidence',{...e,decision:'対象外',confirmedOn:'2026-12-07',validThrough:'2026-12-08'});
+ assert.equal((await post('check',scope)).status,'対象外');
+ await post('drafts',scope,409);
+ await post('evidence',{...e,confirmedOn:'2026-12-07',validThrough:'2026-12-08'});
+ await close();
+ const restarted=await connect();
+ const result=await restarted.post('check',scope);
+ assert.equal(result.checks.legal.status,'確認済み');
+ assert.equal(result.checks.ai.status,'期限切れ・要再確認');
+ assert.equal(result.history.length,9);
+});
+
+test('Walletの許可と実行を分離し、別資産・別用途・Mainnet・署名・失効・解除を拒否',async t=>{
+ let instant=new Date('2026-12-06T14:00:00Z');
+ const {post,close,connect}=await app(t,()=>instant);
+ const prefix='wallet/',scope={token:'DAT',kind:'token.balance',chainId:84532};
+ const accept='acceptProposalGrant',read='readProposalContext',revoke='revokeProposalGrant';
+ await post(prefix+accept,scope,400);
+ await post(prefix+accept,{...scope,consent:true,chainId:8453},400);
+ await post(prefix+read,{...scope,grantId:'missing'},403);
+ await post(prefix+'personal_sign',scope,404);
+ await post(prefix+'eth_sendTransaction',scope,404);
+ const grant=await post(prefix+accept,{...scope,consent:true});
+ assert.equal(grant.snapshot,undefined);
+ const input={...scope,grantId:grant.id};
+ assert.equal((await post(prefix+read,input)).snapshot.fixture,true);
+ await post(prefix+read,{...input,token:'EMA'},403);
+ await post(prefix+read,{...input,kind:'affiliate.snapshot'},403);
+ assert.equal((await post(prefix+revoke,{grantId:grant.id})).revoked,true);
+ await post(prefix+read,input,403);
+ const timeout=await post(prefix+accept,{...scope,consent:true});
+ instant=new Date('2026-12-06T14:05:00Z');
+ await post(prefix+read,{...scope,grantId:timeout.id},403);
+ const d=await accepted(post);
+ await post('outcomes',{draftId:d.id,sourceId:'MOCK-101',kind:'購入',stage:'発生',evidence:'mock'});
+ const dat={...scope,kind:'affiliate.snapshot'};
+ const snapshot=await post(prefix+accept,{...dat,consent:true});
+ assert.deepEqual((await post(prefix+read,{...dat,grantId:snapshot.id})).snapshot.outcomes,{'発生':1,'承認':0,'入金':0});
+ await post(prefix+accept,{...dat,token:'EMA',consent:true},400);
+ for(const token of ['EMA','CAWELON']){
+  const row={...scope,token};const g=await post(prefix+accept,{...row,consent:true});
+  assert.equal((await post(prefix+read,{...row,grantId:g.id})).token,token);
+ }
+ await close();
+ await (await connect()).post(prefix+read,{...dat,grantId:snapshot.id},403);
+});

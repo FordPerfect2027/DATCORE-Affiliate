@@ -1,0 +1,88 @@
+[
+  {
+    "id": "demo",
+    "name": "架空スポーツくじ",
+    "region": "ZZ-DEMO",
+    "kind": "スポーツくじ",
+    "note": "架空地域・架空契約。web + ja/en/pt-BR のみ試験承認可。"
+  },
+  {
+    "id": "jp-toto",
+    "name": "楽天toto・BIG",
+    "region": "JP",
+    "kind": "スポーツくじ",
+    "note": "公式制度あり。法人契約と案件別の媒体・AI・精算条件は未確認。"
+  },
+  {
+    "id": "jp-lottery",
+    "name": "宝くじ公式サイト",
+    "region": "JP",
+    "kind": "宝くじ",
+    "note": "過去の友だち紹介のみ。現行法人案件は未確認。"
+  },
+  {
+    "id": "jp-racing",
+    "name": "JRA／競輪（制度探索）",
+    "region": "JP",
+    "kind": "公営競技",
+    "note": "20歳以上。現行法人案件は未確認。"
+  },
+  {
+    "id": "jp-illegal",
+    "name": "日本国内から違法ギャンブルへ誘導",
+    "region": "JP",
+    "kind": "オンラインギャンブル",
+    "excluded": true,
+    "note": "対象外。発信言語を問わない。"
+  },
+  {
+    "id": "gb-bet365",
+    "name": "bet365 Partners",
+    "region": "GB",
+    "kind": "スポーツ・オンラインゲーム",
+    "note": "グレートブリテン限定の調査行。SNS主軸は対象外、日本法人契約は未確認。"
+  },
+  {
+    "id": "on-bet365",
+    "name": "Play Bet365",
+    "region": "CA-ON",
+    "kind": "オンラインゲーム・スポーツ",
+    "note": "オンタリオのみ。州別提携契約・AIは未確認。"
+  },
+  {
+    "id": "ma-dk",
+    "name": "DraftKings",
+    "region": "US-MA",
+    "kind": "スポーツ賭事",
+    "note": "州規則で送客先顧客の賭事売上割合払い不可。契約・登録は未確認。"
+  },
+  {
+    "id": "au-tab",
+    "name": "TAB（南オーストラリア州）",
+    "region": "AU-SA",
+    "kind": "競馬等",
+    "note": "2027年1月1日から広告・成果報酬に新規制。対象契約は保留。"
+  },
+  {
+    "id": "au-casino",
+    "name": "豪州向け違法オンラインカジノ",
+    "region": "AU",
+    "kind": "オンラインカジノ",
+    "excluded": true,
+    "note": "対象外。ACMAの違法広告取締対象。"
+  },
+  {
+    "id": "br-fixed",
+    "name": "SPA認可対象（固定オッズ）",
+    "region": "BR",
+    "kind": "固定オッズ賭事",
+    "note": "規制確認段階。会社・ブランド別の契約未確認。"
+  },
+  {
+    "id": "dk-betting",
+    "name": "デンマーク認可対象（事業者未選定）",
+    "region": "DK",
+    "kind": "賭事",
+    "note": "広告ルール確認段階。事業者選定と契約は未確認。"
+  }
+]

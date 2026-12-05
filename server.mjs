@@ -1,0 +1,156 @@
+import http from 'node:http';
+import {readFileSync,writeFileSync,renameSync,mkdirSync} from 'node:fs';
+import {dirname,resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {randomUUID} from 'node:crypto';
+import {controls,summarize,newEvidence} from './evidence.mjs';
+import {makeWalletBridge} from './wallet-bridge.mjs';
+
+const read = name => readFileSync(new URL(name,import.meta.url));
+const sample = JSON.parse(read('sample.json'));
+const languages = ['ja','en','pt-BR'];
+const media = ['web','x','video','email'];
+const templates = {
+ ja:'これは審査用の架空原稿です。実在サービスの紹介や購入への案内はありません。',
+ en:'This is fictional copy for internal review. It does not advertise a real service or invite any purchase.',
+ 'pt-BR':'Este texto fictício é apenas para revisão interna. Não divulga um serviço real nem convida a uma compra.'
+};
+function fail(status,msg){throw Object.assign(new Error(msg),{status});}
+function field(x,label,max=120){
+ if(typeof x!=='string'||!x.trim()||x.trim().length>max) fail(400,label+'を確認してください');
+ return x.trim();
+}
+function scope(state,b,clock=new Date()) {
+ const c=state.candidates.find(x=>x.id===b.candidateId);
+ if(!c) fail(404,'候補が見つかりません');
+ const region=field(b.region,'対象地域',30).toUpperCase();
+ if(!media.includes(b.medium)||!languages.includes(b.lang)) fail(400,'媒体と言語を選んでください');
+ const excluded=c.excluded||region!==c.region||(c.id==='gb-bet365'&&b.medium==='x');
+ const confirmed=!excluded&&c.id==='demo'&&b.medium==='web';
+ const hardStatus=excluded?'対象外':confirmed?'確認済み（模擬）':null;
+ const key={candidateId:c.id,region,medium:b.medium,lang:b.lang};
+ const summary=summarize(state.evidence||[],key,clock);
+ const checks=hardStatus?Object.fromEntries(Object.entries(controls).map(([k,label])=>[k,{label,status:hardStatus}])):summary.checks;
+ let status=hardStatus;
+ if(!status){
+  const values=Object.values(checks).map(c=>c.status);
+  status=values.includes('対象外')?'対象外':values.includes('期限切れ・要再確認')?'期限切れ・要再確認':
+    values.every(s=>s==='確認済み')?'根拠記録済み・実案件承認不可':'未確認';
+ }
+ return {status,confirmed,hardStatus,region,key,checks,history:summary.history};
+}
+const stages=['発生','承認','入金'];
+const now=()=>new Date().toISOString();
+const site = {'/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],'/style.css':['style.css','text/css']};
+export function makeServer(file=resolve(process.env.DATCORE_DB||'data/mvp.json'),clock=()=>new Date()) {
+ let db;
+ try{db=JSON.parse(readFileSync(file,'utf8'));}catch(e){
+  if(e.code!=='ENOENT') throw e;
+  db={candidates:sample,drafts:[],outcomes:[]};
+ }
+ db.evidence??=[];
+ const wallet=makeWalletBridge({clock,fail,getState:()=>db});
+ function save(next){
+  mkdirSync(dirname(file),{recursive:true});
+  const tmp=file+'.'+randomUUID()+'.tmp';
+  writeFileSync(tmp,JSON.stringify(next,null,2),{flag:'wx',mode:0o600});
+  renameSync(tmp,file);
+  db=next;
+ }
+ return http.createServer(async(req,res)=>{
+  const send=(status,body,type='application/json')=>{
+   res.writeHead(status,{'Content-Type':type+'; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"});
+   res.end(type==='application/json'?JSON.stringify(body):body);
+  };
+  try{
+   if(!/^127\.0\.0\.1(?::\d+)?$/.test(req.headers.host||'')) fail(403,'ローカル専用です');
+   const path=req.url;
+   if(req.method==='GET'&&Object.hasOwn(site,path)){
+    const [name,type]=site[path];
+    return send(200,read('public/'+name),type);
+   }
+   if(req.method==='GET'&&path==='/api/state') return send(200,db);
+   const routes=['/api/check','/api/evidence','/api/candidates','/api/drafts','/api/submit','/api/review','/api/outcomes'];
+   const walletAction=typeof path==='string'&&path.startsWith('/api/wallet/')?path.slice('/api/wallet/'.length):null;
+   if(req.method!=='POST'||!(routes.includes(path)||walletAction)) fail(404,'機能はありません');
+   if(req.headers.origin&&req.headers.origin!=='http://'+req.headers.host) fail(403,'同一オリジンのみ');
+   if(req.headers['content-type']!=='application/json') fail(415,'JSONのみ');
+   let raw='';
+   for await(const buf of req){raw+=buf;if(raw.length>16000) fail(413,'入力が大きすぎます');}
+   let b;try{b=JSON.parse(raw);}catch{fail(400,'JSONが不正です');}
+   if(!b||typeof b!=='object'||Array.isArray(b)) fail(400,'入力形式を確認してください');
+   if(walletAction)return send(200,wallet(walletAction,b));
+   if(path==='/api/check') return send(200,scope(db,b,clock()));
+   const next=structuredClone(db);
+   let output;
+   if(path==='/api/evidence'){
+    const result=scope(next,b,clock());
+    if(result.hardStatus) fail(409,'固定の模擬条件・対象外の組み合わせには根拠を登録できません');
+    output=newEvidence(b,result.key,clock(),field,fail);
+    next.evidence.push(output);
+   } else if(path==='/api/candidates'){
+    const region=field(b.region,'地域',30).toUpperCase();
+    if(!/^[A-Z]{2}(?:-[A-Z0-9]{1,16})?$/.test(region)||region.startsWith('ZZ')) fail(400,'国・州コードを確認してください');
+    output={id:randomUUID(),name:field(b.name,'候補名'),region,kind:field(b.kind,'区分'),note:field(b.note,'根拠・未確認事項',1500)};
+    next.candidates.push(output);
+   } else if(path==='/api/drafts'){
+    const result=scope(next,b,clock());
+    if(result.status==='対象外') fail(409,'対象外の組み合わせです');
+    output={id:randomUUID(),candidateId:b.candidateId,region:result.region,lang:b.lang,medium:b.medium,
+      body:templates[b.lang],status:'下書き',createdAt:now()};
+    next.drafts.push(output);
+   } else if(path==='/api/submit'||path==='/api/review'){
+    const d=next.drafts.find(x=>x.id===b.draftId);
+    if(!d) fail(404,'下書きがありません');
+    if(path==='/api/submit'){
+     if(d.status!=='下書き') fail(409,'下書き段階のみ編集・提出できます');
+     if(b.body!==undefined) d.body=field(b.body,'本文',4000);
+     if(b.submit!==false){d.status='承認待ち';d.submittedAt=now();}
+    } else {
+     if(d.status!=='承認待ち') fail(409,'承認待ちではありません');
+     if(!['承認','差戻し'].includes(b.decision)) fail(400,'承認または差戻しを選んでください');
+     if(b.decision==='承認'&&!scope(next,d,clock()).confirmed) fail(409,'未確認・対象外の案件は承認できません');
+     const reviewer=field(b.reviewer,'確認者');
+     const reviewNote=field(b.note,'確認メモ',1000);
+     d.reviews??=[];
+     d.reviews.push({reviewer,reviewNote,decision:b.decision,at:now()});
+     d.status=b.decision==='承認'?'模擬承認済み':'下書き';
+    }
+    output=d;
+   } else if(path==='/api/outcomes'){
+    const d=next.drafts.find(x=>x.id===b.draftId);
+    if(!d||d.status!=='模擬承認済み'||!scope(next,d,clock()).confirmed) fail(409,'模擬承認済みの原稿が必要です');
+    const sourceId=field(b.sourceId,'事業者成果ID',100);
+    if(!/^[A-Za-z0-9._-]+$/.test(sourceId)) fail(400,'成果IDは半角の英数・._- を使用してください');
+    if(!stages.includes(b.stage)) fail(400,'成果段階が不正です');
+    const ref=field(b.evidence,'根拠参照',140);
+    const found=next.outcomes.find(x=>x.candidateId===d.candidateId&&x.sourceId===sourceId);
+    let amountMinor, currency;
+    if(b.stage==='入金'){
+     amountMinor=b.amountMinor;currency=b.currency;
+     if(!Number.isSafeInteger(amountMinor)||amountMinor<=0||!['JPY','USD','CAD','GBP','BRL','AUD'].includes(currency)) fail(400,'通貨と正の最小通貨単位を入力してください');
+    }
+    const event={stage:b.stage,evidence:ref,...(b.stage==='入金'?{amountMinor,currency}:{})};
+    if(found){
+     if(found.draftId!==d.id||(b.kind&&b.kind!==found.kind)) fail(409,'同じ事業者成果IDが別の原稿または成果種別で使用されています');
+     const old=found.events.find(x=>x.stage===b.stage);
+     if(old){
+      if(old.evidence!==ref||old.amountMinor!==amountMinor||old.currency!==currency) fail(409,'記録済みの段階と内容が異なります');
+      return send(200,{outcome:found,replayed:true});
+     }
+     if(stages[found.events.length]!==b.stage) fail(409,'発生 → 承認 → 入金の順に記録してください');
+     found.events.push({...event,at:now()});output={outcome:found,replayed:false};
+    } else {
+     if(b.stage!=='発生'||!['購入','申込み'].includes(b.kind)) fail(409,'購入・申込みの発生を先に記録してください');
+     const outcome={candidateId:d.candidateId,draftId:d.id,sourceId,kind:b.kind,events:[{...event,at:now()}]};
+     next.outcomes.push(outcome);output={outcome,replayed:false};
+    }
+   }
+   save(next);return send(200,output);
+  }catch(e){if(!e.status)console.error(e);if(!res.headersSent)send(e.status||500,{error:e.status?e.message:'保存または処理に失敗しました'});}
+ });
+}
+if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
+ const port=Number(process.env.PORT||4173);
+ makeServer().listen(port,'127.0.0.1',()=>console.log('DATCORE MVP: http://127.0.0.1:'+port));
+}

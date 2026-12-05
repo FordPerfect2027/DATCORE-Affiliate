@@ -1,0 +1,121 @@
+const $=id=>document.getElementById(id);
+const el=(tag,value)=>{const x=document.createElement(tag);if(value!==undefined)x.textContent=value;return x;};
+const values=form=>Object.fromEntries(new FormData(form));
+const option=(value,label)=>{const o=el('option',label);o.value=value;return o;};
+let db, hide;
+async function api(path,body){
+ const r=await fetch('/api/'+path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
+ const data=await r.json();if(!r.ok) throw new Error(data.error);return data;
+}
+function feedback(message,error=false){
+ const o=$('feedback');o.textContent=message;o.hidden=false;o.dataset.error=String(error);
+ clearTimeout(hide);hide=setTimeout(()=>o.hidden=true,6500);
+}
+function bind(form,fn){
+ form.addEventListener('submit',async e=>{e.preventDefault();try{await fn(values(form),e.submitter);}catch(err){feedback(err.message,true);}});
+}
+const btn=(label,action)=>{const b=el('button',label);if(action)b.value=action;return b;};
+const input=(name,placeholder)=>{const i=el('input');i.name=name;i.placeholder=placeholder;i.required=true;i.setAttribute('aria-label',placeholder);return i;};
+function tableRow(container,items){const tr=el('tr');for(const value of items)tr.append(el('td',value));container.append(tr);}
+const candidateName=id=>db.candidates.find(c=>c.id===id)?.name||id;
+async function render(){
+ const candidate=$('candidate'),prev=candidate.value;
+ const approved=$('approved'),prevDraft=approved.value;
+ db=await api('state');
+ candidate.replaceChildren(...db.candidates.map(c=>option(c.id,c.name)));
+ if(prev)candidate.value=prev;
+ $('candidates').replaceChildren();
+ for(const c of db.candidates)tableRow($('candidates'),[c.name,c.region,c.kind,(c.excluded?'対象外':c.id==='demo'?'模擬':'実案件は未確認')+'｜'+c.note]);
+ approved.replaceChildren(option('','選択してください'),...db.drafts.filter(d=>d.status==='模擬承認済み').map(d=>option(d.id,d.lang+' / '+d.id.slice(0,8))));
+ if(prevDraft)approved.value=prevDraft;
+ $('recordButton').disabled=approved.options.length===1;
+ $('drafts').replaceChildren();
+ if(!db.drafts.length)$('drafts').append(el('p','下書きはまだありません。'));
+ for(const d of [...db.drafts].reverse()){
+  const a=el('article');
+  a.append(el('strong',[candidateName(d.candidateId),d.region,d.medium,d.lang,d.status].join(' / ')));
+  const area=el('textarea');area.value=d.body;area.setAttribute('aria-label','原稿本文');area.readOnly=d.status!=='下書き';
+  a.append(area);
+  if(d.status==='下書き'){
+   const form=el('form');form.append(btn('保存','save'),btn('人間の承認待ちへ','submit'));a.append(form);
+   bind(form,async(_,b)=>{await api('submit',{draftId:d.id,body:area.value,submit:b.value==='submit'});await render();feedback('保存しました');});
+  }else if(d.status==='承認待ち'){
+   const form=el('form');
+   const canApprove=d.candidateId==='demo'&&d.region==='ZZ-DEMO'&&d.medium==='web';
+   const approve=btn('模擬承認','承認');approve.disabled=!canApprove;
+   form.append(input('reviewer','確認者名'),input('note','レビュー根拠'),approve,btn('差戻し','差戻し'));
+   if(!canApprove)a.append(el('p','条件が未確認のため承認できません。'));
+   a.append(form);bind(form,async(v,b)=>{await api('review',{...v,draftId:d.id,decision:b.value});await render();feedback('レビューを記録しました');});
+  }
+  for(const h of d.reviews||[])a.append(el('p',h.decision+'｜'+h.reviewer+'｜'+h.reviewNote+'｜'+h.at));
+  $('drafts').append(a);
+ }
+ $('outcomes').replaceChildren();
+ const stages=['発生','承認','入金'];
+ for(const o of db.outcomes){
+  tableRow($('outcomes'),[o.sourceId,o.kind,...stages.map(s=>{
+   const e=o.events.find(v=>v.stage===s);
+   return e?e.at+' / '+e.evidence+(s==='入金'?' / '+e.currency+' '+e.amountMinor+' (最小単位)':''):'—';
+  })]);
+ }
+ $('totals').textContent=stages.map(s=>s+' '+db.outcomes.filter(o=>o.events.some(e=>e.stage===s)).length+'件').join('　');
+}
+$('candidate').onchange=()=>{$('scope').elements.region.value=db.candidates.find(c=>c.id===$('candidate').value).region;$('checks').textContent='';};
+$('scope').oninput=()=>{$('checks').textContent='';$('evidenceHistory').replaceChildren();};
+bind($('add'),async(v)=>{await api('candidates',v);$('add').reset();await render();feedback('未確認候補を追加しました');});
+bind($('scope'),async(v,b)=>{
+ const c=await api('check',v);
+ showCheck(c);
+ if(b.value==='draft'){await api('drafts',v);await render();feedback('下書きを作成しました');}
+});
+bind($('record'),async(v)=>{const r=await api('outcomes',{...v,amountMinor:Number(v.amountMinor)});await render();feedback(r.replayed?'同じ記録が登録済みです。件数は増えていません。':'模擬成果を記録しました');});
+function showCheck(c){
+ $('checks').textContent=c.status+'｜'+Object.values(c.checks).map(x=>x.label+' '+x.status).join(' / ');
+ const h=$('evidenceHistory');h.replaceChildren();
+ if(!c.history.length){h.append(el('p','この条件の根拠履歴はありません。'));return;}
+ for(const item of c.history){
+  const row=el('p',c.checks[item.criterion].label+'｜'+item.decision+'｜'+item.reviewer+'｜'+item.confirmedOn+' ～ '+item.validThrough+'｜'+item.note);
+  const link=el('a','公式根拠');link.href=item.source;link.target='_blank';link.rel='noopener noreferrer';
+  row.append(' ',link);h.append(row);
+ }
+}
+bind($('evidence'),async v=>{
+ const target=values($('scope'));
+ await api('evidence',{...target,...v});
+ showCheck(await api('check',values($('scope'))));feedback('根拠を台帳に追記しました');
+});
+let grant;
+function walletView(message){
+ $('walletResult').textContent=message;
+ for(const button of $('walletForm').querySelectorAll('button:not([value=grant])'))button.disabled=!grant;
+}
+async function revokeGrant(){
+ const old=grant;grant=null;walletView('読み取り未許可');
+ if(old)await api('wallet/revokeProposalGrant',{grantId:old.id});
+}
+$('walletForm').onchange=()=>{revokeGrant().catch(e=>feedback(e.message,true));};
+bind($('walletForm'),async(v,b)=>{
+ const scope={...v,chainId:84532};
+ if(b.value==='grant'){
+  await revokeGrant();
+  const issued=await api('wallet/acceptProposalGrant',{...scope,consent:true});
+  const selected=values($('walletForm'));
+  if(selected.token!==v.token||selected.kind!==v.kind){
+   await api('wallet/revokeProposalGrant',{grantId:issued.id});return;
+  }
+  grant=issued;walletView(v.token+' / '+v.kind+' を許可しました。読み取りはまだ実行していません。');
+ } else if(b.value==='revoke'){
+  await revokeGrant();walletView('許可を解除しました。');
+ } else {
+  const current=grant;
+  if(!current)return;
+  try{
+   const r=await api('wallet/readProposalContext',{...scope,grantId:current.id});
+   if(grant===current)walletView(JSON.stringify(r.snapshot,null,2));
+  }catch(e){
+   if(grant===current){grant=null;walletView('読み取り不可。必要に応じて再許可してください。');}
+   throw e;
+  }
+ }
+});
+render().catch(err=>feedback(err.message,true));
