@@ -187,6 +187,17 @@ test('Walletの模擬成果を言語別に集計し、成果IDやレビュー情
  assert.equal(signup.paymentPending,0);
  assert.equal(signup.groups[0].lang,'en');
  assert.doesNotMatch(JSON.stringify(funnel),/HIDDEN|reviewer|draftId/);
+ const csv=await get('/api/affiliate/funnel.csv');
+ assert.equal(csv.status,200);
+ assert.match(csv.headers.get('content-type'),/^text\/csv/);
+ assert.match(csv.headers.get('content-disposition'),/attachment.*datcore-fixture-funnel\.csv/);
+ const bytes=Buffer.from(await csv.arrayBuffer());
+ assert.deepEqual([...bytes.subarray(0,3)],[239,187,191]);
+ const report=bytes.toString('utf8');
+ assert.match(report,/"模擬","購入","内訳","ZZ-DEMO","web","ja",1,1,0,0,1/);
+ assert.match(report,/"模擬","申込み","内訳","ZZ-DEMO","web","en",1,0,0,1,0/);
+ assert.doesNotMatch(report,/HIDDEN|reviewer|draftId/);
+
 
 });
 

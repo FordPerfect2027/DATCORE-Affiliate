@@ -5,7 +5,7 @@ import {fileURLToPath} from 'node:url';
 import {randomUUID} from 'node:crypto';
 import {controls,summarize,newEvidence} from './evidence.mjs';
 import {makeWalletBridge} from './wallet-bridge.mjs';
-import {summarizeAffiliateFunnel} from './affiliate-funnel.mjs';
+import {summarizeAffiliateFunnel,exportAffiliateFunnelCsv} from './affiliate-funnel.mjs';
 
 const read = name => readFileSync(new URL(name,import.meta.url));
 const sample = JSON.parse(read('sample.json'));
@@ -59,8 +59,8 @@ export function makeServer(file=resolve(process.env.DATCORE_DB||'data/mvp.json')
   db=next;
  }
  return http.createServer(async(req,res)=>{
-  const send=(status,body,type='application/json')=>{
-   res.writeHead(status,{'Content-Type':type+'; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"});
+  const send=(status,body,type='application/json',extra={})=>{
+   res.writeHead(status,{...extra,'Content-Type':type+'; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"});
    res.end(type==='application/json'?JSON.stringify(body):body);
   };
   try{
@@ -72,6 +72,7 @@ export function makeServer(file=resolve(process.env.DATCORE_DB||'data/mvp.json')
    }
    if(req.method==='GET'&&path==='/api/state') return send(200,db);
    if(req.method==='GET'&&path==='/api/affiliate/funnel') return send(200,summarizeAffiliateFunnel(db));
+   if(req.method==='GET'&&path==='/api/affiliate/funnel.csv') return send(200,exportAffiliateFunnelCsv(db),'text/csv',{'Content-Disposition':'attachment; filename="datcore-fixture-funnel.csv"'});
    const routes=['/api/check','/api/evidence','/api/candidates','/api/drafts','/api/submit','/api/review','/api/outcomes'];
    const walletAction=typeof path==='string'&&path.startsWith('/api/wallet/')?path.slice('/api/wallet/'.length):null;
    if(req.method!=='POST'||!(routes.includes(path)||walletAction)) fail(404,'機能はありません');
