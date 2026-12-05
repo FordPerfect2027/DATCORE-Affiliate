@@ -1,4 +1,4 @@
-# DATCORE 多言語アフィリエイト・テストネット v0.14
+# DATCORE 多言語アフィリエイト・テストネット v0.15
 
 社内試作。既存ThreeCore Wallet、GitHub、Windows側既存ファイルは変更しない。外部通信、事業者への申請、公開、送金、賭け、購入、APIキーは不要。Node.js 20以上のみ。本体の依存パッケージはゼロ。
 
@@ -33,7 +33,7 @@ npm start
 
 ## テスト
 
-`npm test` で依存なしのAPIテスト21本（ML-DSA未対応のNodeでは関連5本をスキップ）。checks/browser-check.mjs は Playwright と Chromium が別途利用できる環境での任意の画面試験用。市場調査は同梱の DATCORE-Market-Review.md。
+`npm test` で依存なしのAPIテスト22本（ML-DSA未対応のNodeでは関連5本をスキップ）。checks/browser-check.mjs は Playwright と Chromium が別途利用できる環境での任意の画面試験用。市場調査は同梱の DATCORE-Market-Review.md。
 
 ## v0.2 新機能
 
@@ -149,3 +149,7 @@ npm run history:archive -- advance-state-if .\verifier-state PASTE_PREVIOUS_HEAD
 ## v0.14 — 発生日を日本時間で絞り込む
 
 開始日・終了日のどちらか、または両方を指定できます。含めるのは日本時間でその期間に**発生**した模擬成果です。承認・入金が翌日以降でも、その成果の現在の進捗として数えます。これは発生日別の進捗集計であり、指定期間中の入金額や入金日別の精算報告とは異なります。CSVにも使用した開始日・終了日を出力します。
+
+## v0.15 — 案件別の再確認一覧
+
+「公式根拠と再確認期限」の下に、根拠または原稿を登録した実候補を、候補・地域・媒体・言語ごとに表示します。期限切れを先に並べ、確認済み項目数、期限切れ件数、原稿の確認待ち、次の確認期限を一覧できます。架空案件、確認者名、確認メモ、根拠URLは一覧に載せません。既存の掲載・公開制御は変更していません。
