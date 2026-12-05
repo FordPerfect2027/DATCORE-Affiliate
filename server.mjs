@@ -41,7 +41,6 @@ function scope(state,b,clock=new Date()) {
  return {status,confirmed,hardStatus,region,key,checks,history:summary.history};
 }
 const stages=['発生','承認','入金'];
-const now=()=>new Date().toISOString();
 const site = {'/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],'/style.css':['style.css','text/css']};
 export function makeServer(file=resolve(process.env.DATCORE_DB||'data/mvp.json'),clock=()=>new Date(),options={}) {
  let db;
@@ -51,6 +50,7 @@ export function makeServer(file=resolve(process.env.DATCORE_DB||'data/mvp.json')
  }
  db.evidence??=[];
  const wallet=makeWalletBridge({clock,fail,getState:()=>db,readBalance:options.readBalance});
+ const now=()=>clock().toISOString();
  function save(next){
   mkdirSync(dirname(file),{recursive:true});
   const tmp=file+'.'+randomUUID()+'.tmp';

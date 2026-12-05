@@ -71,7 +71,7 @@ function showFunnel(report){
  const tbody=$('affiliateFunnel');tbody.replaceChildren();
  for(const kind of report.kinds){
   const cells=(row,label,filter)=>[label,filter,row.outcomes['発生'],row.outcomes['承認'],row.outcomes['入金'],row.approvalPending,row.paymentPending];
-  tableRow(tbody,cells(kind,kind.kind,report.filter.lang?'言語別小計 / '+report.filter.lang:'全体'));
+  tableRow(tbody,cells(kind,kind.kind,report.filter.lang?'言語別小計 / '+report.filter.lang:(report.filter.from||report.filter.to)?'発生期間の小計':'全体'));
   for(const group of kind.groups)tableRow(tbody,cells(group,kind.kind,group.region+' / '+group.medium+' / '+group.lang));
  }
 }

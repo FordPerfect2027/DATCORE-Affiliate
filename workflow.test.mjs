@@ -209,7 +209,7 @@ test('Walletの模擬成果を言語別に集計し、成果IDやレビュー情
  assert.equal(refreshed.funnel.kinds.find(k=>k.kind==='申込み').paymentPending,1);
  const query='?kind=signup&lang=en';
  const filtered=await (await get('/api/dashboard'+query)).json();
- assert.deepEqual(filtered.funnel.filter,{kind:'signup',lang:'en'});
+ assert.deepEqual(filtered.funnel.filter,{kind:'signup',lang:'en',from:null,to:null});
  assert.deepEqual(filtered.funnel.kinds.map(k=>k.kind),['申込み']);
  assert.equal(filtered.funnel.kinds[0].groups[0].lang,'en');
  assert.equal(filtered.state.outcomes.length,2);
@@ -245,4 +245,27 @@ test('読み取り中に期限切れとなった結果と範囲外の数値を�
  const p2=post('wallet/readProposalContext',{...scope,grantId:second.id},502);
  p2.catch(()=>{});
  await started;answer(String(2n**256n));await p2;
+});
+
+test('発生期間は日本時間で区切り、翌日以降の承認・入金を対象コホートの進捗に残す',async t=>{
+ let instant=new Date('2026-12-05T14:59:59.999Z');
+ const {post,get}=await app(t,()=>instant);
+ const d=await accepted(post,demo);
+ const a={draftId:d.id,sourceId:'COHORT-A',kind:'購入',evidence:'mock-cohort'};
+ const b={...a,sourceId:'COHORT-B'};
+ await post('outcomes',{...a,stage:'発生'});
+ instant=new Date('2026-12-05T15:00:00.000Z');
+ await post('outcomes',{...b,stage:'発生'});
+ await post('outcomes',{...a,stage:'承認'});
+ instant=new Date('2026-12-06T15:00:00.000Z');
+ await post('outcomes',{...a,stage:'入金',currency:'JPY',amountMinor:100});
+ const report=async filter=> (await (await get('/api/affiliate/funnel?kind=purchase&'+filter)).json()).kinds[0];
+ assert.deepEqual((await report('from=2026-12-05&to=2026-12-05')).outcomes,{'発生':1,'承認':1,'入金':1});
+ assert.deepEqual((await report('from=2026-12-06')).outcomes,{'発生':1,'承認':0,'入金':0});
+ assert.deepEqual((await report('to=2026-12-06')).outcomes,{'発生':2,'承認':1,'入金':1});
+ assert.match(await (await get('/api/affiliate/funnel.csv?kind=purchase&from=2026-12-05&to=2026-12-05')).text(),
+   /"模擬","購入","発生期間の小計","","","",1,1,1,0,0,"2026-12-05","2026-12-05"/);
+ for(const bad of ['from=2026-02-29','from=2026-12-07&to=2026-12-01','to=2026-31-01','from=0000-01-01','from=2026-01-01&from=2026-01-01']){
+  assert.equal((await get('/api/affiliate/funnel?'+bad)).status,400);
+ }
 });

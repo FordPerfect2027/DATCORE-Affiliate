@@ -1,4 +1,4 @@
-# DATCORE 多言語アフィリエイト・テストネット v0.13
+# DATCORE 多言語アフィリエイト・テストネット v0.14
 
 社内試作。既存ThreeCore Wallet、GitHub、Windows側既存ファイルは変更しない。外部通信、事業者への申請、公開、送金、賭け、購入、APIキーは不要。Node.js 20以上のみ。本体の依存パッケージはゼロ。
 
@@ -33,7 +33,7 @@ npm start
 
 ## テスト
 
-`npm test` で依存なしのAPIテスト20本（ML-DSA未対応のNodeでは関連5本をスキップ）。checks/browser-check.mjs は Playwright と Chromium が別途利用できる環境での任意の画面試験用。市場調査は同梱の DATCORE-Market-Review.md。
+`npm test` で依存なしのAPIテスト21本（ML-DSA未対応のNodeでは関連5本をスキップ）。checks/browser-check.mjs は Playwright と Chromium が別途利用できる環境での任意の画面試験用。市場調査は同梱の DATCORE-Market-Review.md。
 
 ## v0.2 新機能
 
@@ -145,3 +145,7 @@ npm run history:archive -- advance-state-if .\verifier-state PASTE_PREVIOUS_HEAD
 ## v0.13 — 成果種別・原稿言語を絞り込む
 
 「購入・申込みの進捗内訳」で種別と言語を選び、「絞り込む」を押します。「表示条件のCSVを保存」は画面に反映済みの条件を使います。束ねたスナップショットから描画するため、明細と集計は別々の時点のデータになりません。絞り込み自体は進捗内訳とCSVだけに適用されます。
+
+## v0.14 — 発生日を日本時間で絞り込む
+
+開始日・終了日のどちらか、または両方を指定できます。含めるのは日本時間でその期間に**発生**した模擬成果です。承認・入金が翌日以降でも、その成果の現在の進捗として数えます。これは発生日別の進捗集計であり、指定期間中の入金額や入金日別の精算報告とは異なります。CSVにも使用した開始日・終了日を出力します。
