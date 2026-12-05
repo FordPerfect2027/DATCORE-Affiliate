@@ -21,7 +21,9 @@ const candidateName=id=>db.candidates.find(c=>c.id===id)?.name||id;
 async function render(){
  const candidate=$('candidate'),prev=candidate.value;
  const approved=$('approved'),prevDraft=approved.value;
- db=await api('state');
+ const [state,funnel]=await Promise.all([api('state'),api('affiliate/funnel')]);
+ db=state;
+ showFunnel(funnel);
  candidate.replaceChildren(...db.candidates.map(c=>option(c.id,c.name)));
  if(prev)candidate.value=prev;
  $('candidates').replaceChildren();
@@ -59,6 +61,14 @@ async function render(){
   })]);
  }
  $('totals').textContent=stages.map(s=>s+' '+db.outcomes.filter(o=>o.events.some(e=>e.stage===s)).length+'件').join('　');
+}
+function showFunnel(report){
+ const tbody=$('affiliateFunnel');tbody.replaceChildren();
+ for(const kind of report.kinds){
+  const cells=(row,label,filter)=>[label,filter,row.outcomes['発生'],row.outcomes['承認'],row.outcomes['入金'],row.approvalPending,row.paymentPending];
+  tableRow(tbody,cells(kind,kind.kind,'全体'));
+  for(const group of kind.groups)tableRow(tbody,cells(group,kind.kind,group.region+' / '+group.medium+' / '+group.lang));
+ }
 }
 $('candidate').onchange=()=>{$('scope').elements.region.value=db.candidates.find(c=>c.id===$('candidate').value).region;$('checks').textContent='';};
 $('scope').oninput=()=>{$('checks').textContent='';$('evidenceHistory').replaceChildren();};

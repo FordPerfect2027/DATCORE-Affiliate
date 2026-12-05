@@ -5,6 +5,7 @@ import {fileURLToPath} from 'node:url';
 import {randomUUID} from 'node:crypto';
 import {controls,summarize,newEvidence} from './evidence.mjs';
 import {makeWalletBridge} from './wallet-bridge.mjs';
+import {summarizeAffiliateFunnel} from './affiliate-funnel.mjs';
 
 const read = name => readFileSync(new URL(name,import.meta.url));
 const sample = JSON.parse(read('sample.json'));
@@ -70,6 +71,7 @@ export function makeServer(file=resolve(process.env.DATCORE_DB||'data/mvp.json')
     return send(200,read('public/'+name),type);
    }
    if(req.method==='GET'&&path==='/api/state') return send(200,db);
+   if(req.method==='GET'&&path==='/api/affiliate/funnel') return send(200,summarizeAffiliateFunnel(db));
    const routes=['/api/check','/api/evidence','/api/candidates','/api/drafts','/api/submit','/api/review','/api/outcomes'];
    const walletAction=typeof path==='string'&&path.startsWith('/api/wallet/')?path.slice('/api/wallet/'.length):null;
    if(req.method!=='POST'||!(routes.includes(path)||walletAction)) fail(404,'機能はありません');

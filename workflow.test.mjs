@@ -157,7 +157,7 @@ test('Walletの許可と実行を分離し、別資産・別用途・Mainnet・�
 });
 
 test('Walletの模擬成果を言語別に集計し、成果IDやレビュー情報は返さない',async t=>{
- const {post}=await app(t);
+ const {post,get}=await app(t);
  for(const [lang,kind] of [['ja','購入'],['en','申込み']]){
   const d=await accepted(post,{...demo,lang});
   const e={draftId:d.id,sourceId:'HIDDEN-'+lang,kind,evidence:'HIDDEN-REPORT'};
@@ -173,6 +173,21 @@ test('Walletの模擬成果を言語別に集計し、成果IDやレビュー情
   {region:'ZZ-DEMO',medium:'web',lang:'ja',outcomes:{'発生':1,'承認':1,'入金':0}}
  ]);
  assert.doesNotMatch(JSON.stringify(snapshot),/HIDDEN|reviewer|draftId/);
+ const response=await get('/api/affiliate/funnel');
+ assert.equal(response.status,200);
+ const funnel=await response.json();
+ const [purchase,signup]=funnel.kinds;
+ assert.equal(funnel.fixture,true);
+ assert.equal(purchase.kind,'購入');
+ assert.equal(purchase.approvalPending,0);
+ assert.equal(purchase.paymentPending,1);
+ assert.equal(purchase.groups[0].lang,'ja');
+ assert.equal(signup.kind,'申込み');
+ assert.equal(signup.approvalPending,1);
+ assert.equal(signup.paymentPending,0);
+ assert.equal(signup.groups[0].lang,'en');
+ assert.doesNotMatch(JSON.stringify(funnel),/HIDDEN|reviewer|draftId/);
+
 });
 
 test('読み取り中に期限切れとなった結果と範囲外の数値を拒否',async t=>{
