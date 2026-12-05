@@ -1,0 +1,86 @@
+import {createHash,createPublicKey,timingSafeEqual} from 'node:crypto';
+import {mkdirSync,openSync,closeSync,fstatSync,readSync,writeFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {createFixtureHistory} from '../fixture-history.mjs';
+import {createEphemeralFixtureKeys} from '../fixture-receipt.mjs';
+
+const profile=['classical','dual-required','pqc-required'];
+const schema='datcore-fixture-history-portable-v1';
+const limit=4*1024*1024;
+const usage='Usage: history:archive -- create <new-dir> | verify <records.json> <trust.json> <expected-trust-sha256>';
+const fixture={fixture:true,outcomes:{'発生':0,'承認':0,'入金':0},groups:[]};
+const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
+const encode=value=>Buffer.from(JSON.stringify(value)+'\n','utf8');
+const plain=(value,keys)=>{
+ if(!value||Array.isArray(value)||Object.getPrototypeOf(value)!==Object.prototype||
+    Object.keys(value).length!==keys.length||keys.some(k=>!Object.hasOwn(value,k)))throw Error('INVALID_FIXTURE_FILE_FIELDS');
+ return value;
+};
+const write=(dir,file,bytes)=>writeFileSync(join(dir,file),bytes,{flag:'wx',mode:0o600});
+function readBounded(path,cap){
+ const fd=openSync(path,'r');
+ try{
+  const stat=fstatSync(fd);
+  if(!stat.isFile()||stat.size<1||stat.size>cap)throw Error('FIXTURE_FILE_SIZE');
+  const bytes=Buffer.alloc(stat.size+1);
+  let offset=0;
+  while(offset<bytes.length){
+   const count=readSync(fd,bytes,offset,bytes.length-offset,null);
+   if(!count)break;
+   offset+=count;
+  }
+  if(offset!==stat.size)throw Error('FIXTURE_FILE_CHANGED');
+  return bytes.subarray(0,offset);
+ }finally{closeSync(fd);}
+}
+function decode(bytes){
+ const value=JSON.parse(bytes.toString('utf8'));
+ if(!encode(value).equals(bytes))throw Error('NONCANONICAL_FIXTURE_FILE');
+ return value;
+}
+function create(dir){
+ const keys=profile.map(createEphemeralFixtureKeys);
+ const epochs=profile.map((policy,i)=>({from:i+1,policy,trusted:keys[i].trusted}));
+ const archiveId='fixture-portable';
+ const history=createFixtureHistory({archiveId,epochs});
+ keys.forEach(k=>history.append(fixture,k.signing));
+ const records=history.exportRecords(),checkpoint=history.checkpoint();
+ if(!history.verify(records,checkpoint))throw Error('FIXTURE_SELF_CHECK_FAILED');
+ const trust=encode({schema,archiveId,checkpoint,epochs:epochs.map(({from,policy,trusted})=>({
+  from,policy,spki:Object.fromEntries(Object.entries(trusted).map(([algorithm,key])=>[algorithm,key.export({format:'der',type:'spki'}).toString('base64url')]))
+ }))});
+ mkdirSync(dir,{mode:0o700});
+ write(dir,'records.json',encode({schema,records}));
+ write(dir,'trust.json',trust);
+ console.log('Created 3 fixture records. No private keys written.');
+ console.log('Trust SHA-256: '+sha(trust));
+}
+function verifyRecords(recordsPath,trustPath,pin){
+ if(typeof pin!=='string'||!/^[a-f0-9]{64}$/.test(pin))throw Error('EXPECTED_TRUST_SHA256_REQUIRED');
+ const trustBytes=readBounded(trustPath,512*1024);
+ if(!timingSafeEqual(Buffer.from(sha(trustBytes),'hex'),Buffer.from(pin,'hex')))throw Error('TRUST_SHA256_MISMATCH');
+ const trust=plain(decode(trustBytes),['schema','archiveId','checkpoint','epochs']);
+ if(trust.schema!==schema||!Array.isArray(trust.epochs)||trust.epochs.length<1||trust.epochs.length>256)throw Error('INVALID_FIXTURE_TRUST');
+ const epochs=trust.epochs.map(item=>{
+  const {from,policy,spki}=plain(item,['from','policy','spki']);
+  if(!spki||Array.isArray(spki)||Object.getPrototypeOf(spki)!==Object.prototype||Object.keys(spki).length>2)throw Error('INVALID_PUBLIC_KEYS');
+  const trusted=Object.fromEntries(Object.entries(spki).map(([name,value])=>{
+   if(!['ed25519','ml-dsa-65'].includes(name)||typeof value!=='string'||value.length>4000)throw Error('INVALID_PUBLIC_KEY');
+   const der=Buffer.from(value,'base64url');
+   if(der.toString('base64url')!==value)throw Error('INVALID_PUBLIC_KEY');
+   const key=createPublicKey({format:'der',type:'spki',key:der});
+   if(!key.export({format:'der',type:'spki'}).equals(der))throw Error('INVALID_PUBLIC_KEY');
+   return [name,key];
+  }));
+  return {from,policy,trusted};
+ });
+ const bundle=plain(decode(readBounded(recordsPath,limit)),['schema','records']);
+ if(bundle.schema!==schema||!createFixtureHistory({archiveId:trust.archiveId,epochs}).verify(bundle.records,trust.checkpoint))throw Error('FIXTURE_HISTORY_VERIFICATION_FAILED');
+ console.log('Verified '+bundle.records.length+' fixture records against the separately pinned trust file.');
+}
+try{
+ const args=process.argv.slice(2);
+ if(args[0]==='create'&&args.length===2)create(args[1]);
+ else if(args[0]==='verify'&&args.length===4)verifyRecords(...args.slice(1));
+ else throw Error(usage);
+}catch(e){console.error(e.message);process.exitCode=1;}
