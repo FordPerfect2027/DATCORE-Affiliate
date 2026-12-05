@@ -71,6 +71,10 @@ export function makeServer(file=resolve(process.env.DATCORE_DB||'data/mvp.json')
     return send(200,read('public/'+name),type);
    }
    if(req.method==='GET'&&path==='/api/state') return send(200,db);
+   if(req.method==='GET'&&path==='/api/dashboard'){
+    const state=db;
+    return send(200,{state:{candidates:state.candidates,drafts:state.drafts,outcomes:state.outcomes},funnel:summarizeAffiliateFunnel(state)});
+   }
    if(req.method==='GET'&&path==='/api/affiliate/funnel') return send(200,summarizeAffiliateFunnel(db));
    if(req.method==='GET'&&path==='/api/affiliate/funnel.csv') return send(200,exportAffiliateFunnelCsv(db),'text/csv',{'Content-Disposition':'attachment; filename="datcore-fixture-funnel.csv"'});
    const routes=['/api/check','/api/evidence','/api/candidates','/api/drafts','/api/submit','/api/review','/api/outcomes'];

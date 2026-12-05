@@ -197,6 +197,17 @@ test('Walletの模擬成果を言語別に集計し、成果IDやレビュー情
  assert.match(report,/"模擬","購入","内訳","ZZ-DEMO","web","ja",1,1,0,0,1/);
  assert.match(report,/"模擬","申込み","内訳","ZZ-DEMO","web","en",1,0,0,1,0/);
  assert.doesNotMatch(report,/HIDDEN|reviewer|draftId/);
+ const dashboard=await (await get('/api/dashboard')).json();
+ assert.deepEqual(dashboard.funnel,funnel);
+ assert.equal(dashboard.state.outcomes.length,2);
+ assert.equal('evidence' in dashboard.state,false);
+ const row=dashboard.state.outcomes.find(o=>o.kind==='申込み');
+ await post('outcomes',{draftId:row.draftId,sourceId:row.sourceId,kind:row.kind,stage:'承認',evidence:'mock-dashboard'});
+ const refreshed=await (await get('/api/dashboard')).json();
+ assert.equal(refreshed.state.outcomes.find(o=>o.sourceId===row.sourceId).events.length,2);
+ assert.equal(refreshed.funnel.kinds.find(k=>k.kind==='申込み').approvalPending,0);
+ assert.equal(refreshed.funnel.kinds.find(k=>k.kind==='申込み').paymentPending,1);
+
 
 
 });

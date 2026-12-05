@@ -2,7 +2,7 @@ const $=id=>document.getElementById(id);
 const el=(tag,value)=>{const x=document.createElement(tag);if(value!==undefined)x.textContent=value;return x;};
 const values=form=>Object.fromEntries(new FormData(form));
 const option=(value,label)=>{const o=el('option',label);o.value=value;return o;};
-let db, hide;
+let db, hide, renderGeneration=0;
 async function api(path,body){
  const r=await fetch('/api/'+path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
  const data=await r.json();if(!r.ok) throw new Error(data.error);return data;
@@ -19,9 +19,11 @@ const input=(name,placeholder)=>{const i=el('input');i.name=name;i.placeholder=p
 function tableRow(container,items){const tr=el('tr');for(const value of items)tr.append(el('td',value));container.append(tr);}
 const candidateName=id=>db.candidates.find(c=>c.id===id)?.name||id;
 async function render(){
+ const generation=++renderGeneration;
+ const {state,funnel}=await api('dashboard');
+ if(generation!==renderGeneration)return;
  const candidate=$('candidate'),prev=candidate.value;
  const approved=$('approved'),prevDraft=approved.value;
- const [state,funnel]=await Promise.all([api('state'),api('affiliate/funnel')]);
  db=state;
  showFunnel(funnel);
  candidate.replaceChildren(...db.candidates.map(c=>option(c.id,c.name)));
