@@ -207,6 +207,22 @@ test('Walletの模擬成果を言語別に集計し、成果IDやレビュー情
  assert.equal(refreshed.state.outcomes.find(o=>o.sourceId===row.sourceId).events.length,2);
  assert.equal(refreshed.funnel.kinds.find(k=>k.kind==='申込み').approvalPending,0);
  assert.equal(refreshed.funnel.kinds.find(k=>k.kind==='申込み').paymentPending,1);
+ const query='?kind=signup&lang=en';
+ const filtered=await (await get('/api/dashboard'+query)).json();
+ assert.deepEqual(filtered.funnel.filter,{kind:'signup',lang:'en'});
+ assert.deepEqual(filtered.funnel.kinds.map(k=>k.kind),['申込み']);
+ assert.equal(filtered.funnel.kinds[0].groups[0].lang,'en');
+ assert.equal(filtered.state.outcomes.length,2);
+ const filteredCsv=await (await get('/api/affiliate/funnel.csv'+query)).text();
+ assert.match(filteredCsv,/"模擬","申込み","言語別小計","","","en",1,1,0,0,1/);
+ assert.doesNotMatch(filteredCsv,/"購入"/);
+ for(const bad of ['?kind=ALL','?kind=signup&kind=signup','?lang=','?lang=th','?region=JP','?__proto__=signup']){
+  assert.equal((await get('/api/affiliate/funnel'+bad)).status,400);
+ }
+ const none=await (await get('/api/affiliate/funnel?kind=purchase&lang=en')).json();
+ assert.deepEqual(none.kinds[0].outcomes,{'発生':0,'承認':0,'入金':0});
+ assert.deepEqual(none.kinds[0].groups,[]);
+
 
 
 

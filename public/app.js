@@ -20,12 +20,15 @@ function tableRow(container,items){const tr=el('tr');for(const value of items)tr
 const candidateName=id=>db.candidates.find(c=>c.id===id)?.name||id;
 async function render(){
  const generation=++renderGeneration;
- const {state,funnel}=await api('dashboard');
+ const params=new URLSearchParams(Object.entries(values($('funnel-filter'))).filter(([,v])=>v));
+ const query=params.size?'?'+params:'';
+ const {state,funnel}=await api('dashboard'+query);
  if(generation!==renderGeneration)return;
  const candidate=$('candidate'),prev=candidate.value;
  const approved=$('approved'),prevDraft=approved.value;
  db=state;
  showFunnel(funnel);
+ $('funnel-csv').href='/api/affiliate/funnel.csv'+query;
  candidate.replaceChildren(...db.candidates.map(c=>option(c.id,c.name)));
  if(prev)candidate.value=prev;
  $('candidates').replaceChildren();
@@ -68,10 +71,11 @@ function showFunnel(report){
  const tbody=$('affiliateFunnel');tbody.replaceChildren();
  for(const kind of report.kinds){
   const cells=(row,label,filter)=>[label,filter,row.outcomes['発生'],row.outcomes['承認'],row.outcomes['入金'],row.approvalPending,row.paymentPending];
-  tableRow(tbody,cells(kind,kind.kind,'全体'));
+  tableRow(tbody,cells(kind,kind.kind,report.filter.lang?'言語別小計 / '+report.filter.lang:'全体'));
   for(const group of kind.groups)tableRow(tbody,cells(group,kind.kind,group.region+' / '+group.medium+' / '+group.lang));
  }
 }
+bind($('funnel-filter'),async()=>{await render();});
 $('candidate').onchange=()=>{$('scope').elements.region.value=db.candidates.find(c=>c.id===$('candidate').value).region;$('checks').textContent='';};
 $('scope').oninput=()=>{$('checks').textContent='';$('evidenceHistory').replaceChildren();};
 bind($('add'),async(v)=>{await api('candidates',v);$('add').reset();await render();feedback('未確認候補を追加しました');});
