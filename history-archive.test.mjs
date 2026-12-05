@@ -80,6 +80,17 @@ test('ローカルの検証済み地点を次回も使い、同時更新・巻�
  const statePath=join(state,'checkpoint.json');
  const before=readFileSync(statePath);
  assert.equal(JSON.parse(run('state-status',state).stdout).checkpoint.count,1);
+ const preview=run('preview-state',state,...newArgs);assert.equal(preview.status,0,preview.stderr);
+ const view=JSON.parse(preview.stdout);
+ assert.equal(view.stateChanged,false);
+ assert.equal(view.previousHead,JSON.parse(before).checkpoint.head);
+ assert.equal(view.previousRecords,1);assert.equal(view.nextRecords,4);
+ assert.equal(view.previousPolicy,'classical');assert.equal(view.nextPolicy,'pqc-required');
+ assert.deepEqual(view.outcomeDelta,{'発生':1,'承認':1,'入金':1});
+ assert.deepEqual(readFileSync(statePath),before);
+ assert.match(run('advance-state-if',state,'bad-head',...newArgs).stderr,/LOCAL_STATE_CHANGED_SINCE_PREVIEW/);
+ assert.deepEqual(readFileSync(statePath),before);
+
  assert.notEqual(run('init-state',state,...newArgs).status,0);
  assert.notEqual(run('advance-state',state,...newArgs.slice(0,2),'0'.repeat(64)).status,0);
  assert.deepEqual(readFileSync(statePath),before);
@@ -90,7 +101,7 @@ test('ローカルの検証済み地点を次回も使い、同時更新・巻�
  rmSync(lockPath);
  function launch(){
   return new Promise((resolve,reject)=>{
-   const child=spawn(process.execPath,[cli,'advance-state',state,...newArgs],{stdio:['ignore','ignore','pipe']});
+   const child=spawn(process.execPath,[cli,'advance-state-if',state,view.previousHead,...newArgs],{stdio:['ignore','ignore','pipe']});
    let stderr='';
    const timeout=setTimeout(()=>{child.kill();reject(Error('CLI timed out'));},12000);
    child.stderr.on('data',chunk=>{stderr+=chunk;});
@@ -100,11 +111,12 @@ test('ローカルの検証済み地点を次回も使い、同時更新・巻�
  }
  const outcomes=await Promise.all([launch(),launch()]);
  assert.equal(outcomes.filter(r=>r.status===0).length,1);
- assert.match(outcomes.find(r=>r.status!==0).stderr,/LOCAL_STATE_LOCKED|HISTORY_EXTENSION_FAILED/);
+ assert.match(outcomes.find(r=>r.status!==0).stderr,/LOCAL_STATE_LOCKED|LOCAL_STATE_CHANGED_SINCE_PREVIEW/);
  const after=readFileSync(statePath);
  assert.equal(JSON.parse(after).checkpoint.count,4);
  assert.match(run('advance-state',state,...oldArgs).stderr,/HISTORY_EXTENSION_FAILED/);
  assert.deepEqual(readFileSync(statePath),after);
+ assert.match(run('advance-state-if',state,view.previousHead,...newArgs).stderr,/LOCAL_STATE_CHANGED_SINCE_PREVIEW/);
  assert.equal(existsSync(lockPath),false);
  assert.deepEqual(readdirSync(state),['checkpoint.json']);
  const report=run('report-state',state,...newArgs.slice(0,2));

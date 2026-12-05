@@ -4,12 +4,12 @@ import {join} from 'node:path';
 import {createFixtureHistory} from '../fixture-history.mjs';
 import {createEphemeralFixtureKeys} from '../fixture-receipt.mjs';
 import {collectWorkflowSnapshots} from './workflow-fixture.mjs';
-import {initializeState,advanceState,stateStatus} from './history-local-state.mjs';
+import {initializeState,advanceState,stateStatus,previewAdvance} from './history-local-state.mjs';
 
 const profile=['classical','dual-required','pqc-required'];
 const schema='datcore-fixture-history-portable-v1';
 const limit=4*1024*1024;
-const usage='Usage: history:archive -- create|create-series <new-dir> | verify <records> <trust> <trust-sha256> | verify-extension <records> <previous-trust> <previous-sha256> <next-trust> <next-sha256> | init-state|advance-state <state-dir> <records> <trust> <trust-sha256> | state-status <state-dir> | report-state <state-dir> <records> <trust>';
+const usage='Usage: history:archive -- create|create-series <new-dir> | verify <records> <trust> <trust-sha256> | verify-extension <records> <previous-trust> <previous-sha256> <next-trust> <next-sha256> | init-state|advance-state <state-dir> <records> <trust> <trust-sha256> | state-status <state-dir> | report-state <state-dir> <records> <trust> | preview-state <state-dir> <records> <trust> <trust-sha256> | advance-state-if <state-dir> <previous-head> <records> <trust> <trust-sha256>';
 const fixture={fixture:true,outcomes:{'発生':0,'承認':0,'入金':0},groups:[]};
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const encode=value=>Buffer.from(JSON.stringify(value)+'\n','utf8');
@@ -113,10 +113,25 @@ function initLocal(dir,recordsPath,trustPath,pin){
  const state=initializeState(dir,history,records,checkpoint,pin);
  console.log('Initialized local checkpoint at '+state.checkpoint.count+' fixture records.');
 }
-function advanceLocal(dir,recordsPath,trustPath,pin){
+function advanceLocal(dir,recordsPath,trustPath,pin,previousHead){
  const {history,checkpoint}=loadTrust(trustPath,pin),records=loadRecords(recordsPath);
- const {previous,next}=advanceState(dir,readLocalState,history,records,checkpoint,pin);
+ const {previous,next}=advanceState(dir,readLocalState,history,records,checkpoint,pin,previousHead);
  console.log('Advanced local checkpoint: '+previous.checkpoint.count+' -> '+next.checkpoint.count+' fixture records.');
+}
+function previewLocal(dir,recordsPath,trustPath,pin){
+ const {history,checkpoint}=loadTrust(trustPath,pin),records=loadRecords(recordsPath);
+ const {previous,next}=previewAdvance(dir,readLocalState,history,records,checkpoint,pin);
+ const from=JSON.parse(records[previous.checkpoint.count-1].receipt.payload);
+ const to=JSON.parse(records[next.checkpoint.count-1].receipt.payload);
+ const totals=Object.fromEntries(Object.entries(to.snapshot.outcomes).map(([stage,count])=>[stage,count-from.snapshot.outcomes[stage]]));
+ console.log(JSON.stringify({
+  schema:'datcore-fixture-history-preview-v1',fixture:true,stateChanged:false,
+  previousHead:previous.checkpoint.head,nextHead:next.checkpoint.head,
+  nextTrustSha256:next.trustSha256,
+  previousRecords:previous.checkpoint.count,nextRecords:next.checkpoint.count,
+  previousPolicy:from.policy,nextPolicy:to.policy,
+  outcomeDelta:totals
+ }));
 }
 function reportLocal(dir,recordsPath,trustPath){
  const stored=stateStatus(dir,readLocalState);
@@ -150,6 +165,8 @@ try{
  else if(args[0]==='verify-extension'&&args.length===6)verifyExtension(...args.slice(1));
  else if(args[0]==='init-state'&&args.length===5)initLocal(...args.slice(1));
  else if(args[0]==='advance-state'&&args.length===5)advanceLocal(...args.slice(1));
+ else if(args[0]==='preview-state'&&args.length===5)previewLocal(...args.slice(1));
+ else if(args[0]==='advance-state-if'&&args.length===6)advanceLocal(args[1],args[3],args[4],args[5],args[2]);
  else if(args[0]==='state-status'&&args.length===2)console.log(JSON.stringify(stateStatus(args[1],readLocalState)));
  else if(args[0]==='report-state'&&args.length===4)reportLocal(...args.slice(1));
  else throw Error(usage);

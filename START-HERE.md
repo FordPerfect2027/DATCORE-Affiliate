@@ -1,4 +1,4 @@
-# DATCORE 多言語アフィリエイト・テストネット v0.9
+# DATCORE 多言語アフィリエイト・テストネット v0.10
 
 社内試作。既存ThreeCore Wallet、GitHub、Windows側既存ファイルは変更しない。外部通信、事業者への申請、公開、送金、賭け、購入、APIキーは不要。Node.js 20以上のみ。本体の依存パッケージはゼロ。
 
@@ -122,3 +122,12 @@ npm run history:archive -- report-state .\verifier-state .\fixture-history-serie
 ```
 
 保存済み地点の信頼ファイル照合値と末尾ハッシュを使い、履歴全体を再検証してから、署名方式の切り替え位置と最新の模擬成果件数をJSONで表示します。状態は更新しません。保存済み地点に一致しない履歴では、レポートを出力しません。
+
+## v0.10 — 更新前に署名方式と模擬成果の差分を見る
+
+```powershell
+npm run history:archive -- preview-state .\verifier-state .\fixture-history-series\records.json .\fixture-history-series\trust.json PASTE_NEXT_TRUST_SHA256
+npm run history:archive -- advance-state-if .\verifier-state PASTE_PREVIOUS_HEAD .\fixture-history-series\records.json .\fixture-history-series\trust.json PASTE_NEXT_TRUST_SHA256
+```
+
+プレビューはファイルと署名と追記関係を検証し、旧・新の件数、署名方式、成果件数の差をJSONで返します。ローカル地点は変更しません。反映するときはプレビューに出た `previousHead` と同じ新信頼ファイルの期待ハッシュを指定します。先に別の処理が更新した場合は拒否されるので、最新の地点からプレビューをやり直します。一般のアプリ起動や実Walletの動作は変わりません。

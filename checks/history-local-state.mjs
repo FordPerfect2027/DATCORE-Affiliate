@@ -47,7 +47,16 @@ export function initializeState(dir,history,records,checkpoint,trustSha256){
  return state;
 }
 export function stateStatus(dir,readJson){return readState(dir,readJson);}
-export function advanceState(dir,readJson,history,records,checkpoint,trustSha256){
+function compare(previous,next,history,records,expectedPreviousHead){
+ if(expectedPreviousHead!==undefined&&(!digest43(expectedPreviousHead)||expectedPreviousHead!==previous.checkpoint.head))throw Error('LOCAL_STATE_CHANGED_SINCE_PREVIEW');
+ if(!history.verifyExtension(records,previous.checkpoint,next.checkpoint))throw Error('FIXTURE_HISTORY_EXTENSION_FAILED');
+ return {previous,next};
+}
+export function previewAdvance(dir,readJson,history,records,checkpoint,trustSha256){
+ const next=data(checkpoint,trustSha256);
+ return compare(readState(dir,readJson),next,history,records);
+}
+export function advanceState(dir,readJson,history,records,checkpoint,trustSha256,expectedPreviousHead){
  const next=data(checkpoint,trustSha256);
  ensureDir(dir);
  const lock=join(dir,'.advance.lock');
@@ -56,9 +65,9 @@ export function advanceState(dir,readJson,history,records,checkpoint,trustSha256
  catch(e){if(e.code==='EEXIST')throw Error('LOCAL_STATE_LOCKED');throw e;}
  try{
   const previous=readState(dir,readJson);
-  if(!history.verifyExtension(records,previous.checkpoint,checkpoint))throw Error('FIXTURE_HISTORY_EXTENSION_FAILED');
+  const result=compare(previous,next,history,records,expectedPreviousHead);
   replaceState(dir,next);
-  return {previous,next};
+  return result;
  }finally{
   closeSync(lockFd);unlinkSync(lock);
  }
