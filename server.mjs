@@ -5,6 +5,7 @@ import {fileURLToPath} from 'node:url';
 import {randomUUID} from 'node:crypto';
 import {controls,summarize,newEvidence} from './evidence.mjs';
 import {makeWalletBridge} from './wallet-bridge.mjs';
+import {buildReviewQueue} from './review-queue.mjs';
 import {summarizeAffiliateFunnel,exportAffiliateFunnelCsv,parseAffiliateFunnelFilter} from './affiliate-funnel.mjs';
 
 const read = name => readFileSync(new URL(name,import.meta.url));
@@ -79,7 +80,11 @@ export function makeServer(file=resolve(process.env.DATCORE_DB||'data/mvp.json')
     let filter;
     try{filter=parseAffiliateFunnelFilter(query);}catch{fail(400,'集計の絞り込み条件が不正です');}
     const state=db;
-    if(stem==='/api/dashboard')return send(200,{state:{candidates:state.candidates,drafts:state.drafts,outcomes:state.outcomes},funnel:summarizeAffiliateFunnel(state,filter)});
+    if(stem==='/api/dashboard'){
+     const timestamp=clock();
+     return send(200,{state:{candidates:state.candidates,drafts:state.drafts,outcomes:state.outcomes},
+      funnel:summarizeAffiliateFunnel(state,filter),reviewQueue:buildReviewQueue(state,key=>scope(state,key,timestamp))});
+    }
     if(stem==='/api/affiliate/funnel.csv')return send(200,exportAffiliateFunnelCsv(state,filter),'text/csv',{'Content-Disposition':'attachment; filename="datcore-fixture-funnel.csv"'});
     return send(200,summarizeAffiliateFunnel(state,filter));
    }

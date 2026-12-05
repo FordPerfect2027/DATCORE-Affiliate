@@ -22,12 +22,19 @@ async function render(){
  const generation=++renderGeneration;
  const params=new URLSearchParams(Object.entries(values($('funnel-filter'))).filter(([,v])=>v));
  const query=params.size?'?'+params:'';
- const {state,funnel}=await api('dashboard'+query);
+ const {state,funnel,reviewQueue}=await api('dashboard'+query);
  if(generation!==renderGeneration)return;
  const candidate=$('candidate'),prev=candidate.value;
  const approved=$('approved'),prevDraft=approved.value;
  db=state;
  showFunnel(funnel);
+ $('reviewQueue').replaceChildren();
+ $('reviewQueueEmpty').hidden=reviewQueue.length>0;
+ for(const row of reviewQueue){
+  tableRow($('reviewQueue'),[row.name,[row.key.region,row.key.medium,row.key.lang].join(' / '),
+   row.status,row.confirmed+'/'+row.total,row.expired,row.reviewPending,row.earliestExpiry??'—']);
+ }
+
  $('funnel-csv').href='/api/affiliate/funnel.csv'+query;
  candidate.replaceChildren(...db.candidates.map(c=>option(c.id,c.name)));
  if(prev)candidate.value=prev;
@@ -98,6 +105,7 @@ function showCheck(c){
 bind($('evidence'),async v=>{
  const target=values($('scope'));
  await api('evidence',{...target,...v});
+ await render();
  showCheck(await api('check',values($('scope'))));feedback('根拠を台帳に追記しました');
 });
 let grant, walletGeneration=0;

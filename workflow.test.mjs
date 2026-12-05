@@ -269,3 +269,22 @@ test('発生期間は日本時間で区切り、翌日以降の承認・入金�
   assert.equal((await get('/api/affiliate/funnel?'+bad)).status,400);
  }
 });
+
+test('再確認一覧は期限切れを先に並べ、根拠や担当者の詳細を含めない',async t=>{
+ let instant=new Date('2026-12-05T14:00:00Z');
+ const {post,get}=await app(t,()=>instant);
+ const active={candidateId:'jp-toto',region:'JP',medium:'web',lang:'ja'};
+ const stale={...active,lang:'en'};
+ const evidence={criterion:'legal',decision:'確認済み',source:'https://example.invalid/private',reviewer:'MOCK PRIVATE',note:'MOCK NOTE',confirmedOn:'2026-12-05'};
+ await post('evidence',{...active,...evidence,validThrough:'2026-12-08'});
+ await post('evidence',{...stale,...evidence,validThrough:'2026-12-05'});
+ const draft=await post('drafts',stale);
+ await post('submit',{draftId:draft.id});
+ await accepted(post,demo);
+ instant=new Date('2026-12-05T15:00:00Z');
+ const {reviewQueue}=await (await get('/api/dashboard')).json();
+ assert.deepEqual(reviewQueue.map(r=>[r.key.lang,r.expired,r.confirmed,r.reviewPending]),[['en',1,0,1],['ja',0,1,0]]);
+ assert.equal(reviewQueue[0].status,'期限切れ・要再確認');
+ assert.equal(reviewQueue[1].earliestExpiry,'2026-12-08');
+ assert.doesNotMatch(JSON.stringify(reviewQueue),/example\.invalid|MOCK PRIVATE|MOCK NOTE/);
+});
