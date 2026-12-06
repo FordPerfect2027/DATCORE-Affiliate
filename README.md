@@ -1,4 +1,4 @@
-# DATCORE 多言語アフィリエイト・テストネット v0.18
+# DATCORE 多言語アフィリエイト・テストネット v0.19
 
 社内試作。既存ThreeCore Wallet、GitHub、Windows側既存ファイルは変更しない。外部通信、事業者への申請、公開、送金、賭け、購入、APIキーは不要。Node.js 20以上のみ。本体の依存パッケージはゼロ。
 
@@ -33,7 +33,7 @@ npm start
 
 ## テスト
 
-`npm test` で依存なしのAPIテスト28本（ML-DSA未対応のNodeでは関連5本をスキップ）。checks/browser-check.mjs は Playwright と Chromium が別途利用できる環境での任意の画面試験用。市場調査は同梱の DATCORE-Market-Review.md。
+`npm test` で依存なしのAPIテスト29本（ML-DSA未対応のNodeでは関連5本をスキップ）。checks/browser-check.mjs は Playwright と Chromium が別途利用できる環境での任意の画面試験用。市場調査は同梱の DATCORE-Market-Review.md。
 
 ## v0.2 新機能
 
@@ -167,3 +167,7 @@ npm run history:archive -- advance-state-if .\verifier-state PASTE_PREVIOUS_HEAD
 ## v0.18 — 一括入力にCSVを追加
 
 「模擬成果をまとめて登録」でCSVを選び、承認済みの模擬原稿から入力例を作れます。ヘッダーは `draftId,sourceId,kind,stage,evidence,currency,amountMinor` です。CSVはブラウザ内でJSONに変換され、従来と同じ模擬対象・順序・重複チェックを経ます。通貨・入金額は入金行のみに入力します。実データを送信する機能や表計算の数式評価はありません。
+
+## v0.19 — CSVファイルから一括入力
+
+UTF-8・16 KB以下のCSVを選ぶと、ブラウザ内で内容を検証して入力欄に表示します。その時点でサーバーに内容を送りません。プレビュー後、明示的に「模擬成果を確定」を押したときだけ保存します。CSVのファイル名は台帳やAPIに送信しません。

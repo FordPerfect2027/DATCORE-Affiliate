@@ -1,4 +1,4 @@
-import {parseFixtureBatchCsv,encodeFixtureBatchCsv} from './batch-csv.js';
+import {parseFixtureBatchCsv,encodeFixtureBatchCsv,readFixtureBatchCsv} from './batch-csv.js';
 
 const $=id=>document.getElementById(id);
 const el=(tag,value)=>{const x=document.createElement(tag);if(value!==undefined)x.textContent=value;return x;};
@@ -116,6 +116,24 @@ function clearBatchPreview(){
 }
 $('batch-json').addEventListener('input',clearBatchPreview);
 $('batch-format').addEventListener('change',clearBatchPreview);
+$('batch-file').addEventListener('change',async event=>{
+ const selected=event.currentTarget.files?.[0];
+ event.currentTarget.value='';
+ if(!selected)return;
+ clearBatchPreview();
+ const generation=batchGeneration;
+ try{
+  const csv=await readFixtureBatchCsv(selected);
+  if(generation!==batchGeneration)return;
+  $('batch-format').value='csv';
+  $('batch-json').value=csv;
+  $('batch-summary').textContent='CSVを読み込みました。プレビューするまで送信・保存しません。';
+ }catch(err){
+  if(generation!==batchGeneration)return;
+  $('batch-summary').textContent=err.message;
+ }
+});
+
 $('batch-example').addEventListener('click',()=>{
  const draftId=$('approved').value;
  if(!draftId){feedback('模擬承認済みの原稿を選択してください',true);return;}

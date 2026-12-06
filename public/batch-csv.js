@@ -56,3 +56,16 @@ export function encodeFixtureBatchCsv(rows){
  const quote=(item='')=>'"'+String(item).replaceAll('"','""')+'"';
  return [columns.join(','),...rows.map(row=>columns.map(key=>quote(row[key])).join(','))].join('\r\n')+'\r\n';
 }
+
+export async function readFixtureBatchCsv(file){
+ if(!file||!Number.isSafeInteger(file.size)||file.size<1||file.size>16000||
+    typeof file.arrayBuffer!=='function')throw Error('16 KB以下の空でないCSVを選択してください');
+ const bytes=await file.arrayBuffer();
+ if(!(bytes instanceof ArrayBuffer)||bytes.byteLength!==file.size)throw Error('CSVの読み込みに失敗しました');
+ let text;
+ try{text=new TextDecoder('utf-8',{fatal:true}).decode(bytes);}
+ catch{throw Error('CSVはUTF-8で保存してください');}
+ // Only validate the local file. The usual server preview must still run.
+ parseFixtureBatchCsv(text);
+ return text;
+}
