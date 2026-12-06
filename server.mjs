@@ -43,7 +43,7 @@ function scope(state,b,clock=new Date(),scopeEvidence=state.evidence||[]) {
 }
 const stages=['発生','承認','入金'];
 const batchFields=new Set(['draftId','sourceId','kind','stage','evidence','amountMinor','currency']);
-const site = {'/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],'/style.css':['style.css','text/css']};
+const site = {'/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],'/batch-csv.js':['batch-csv.js','text/javascript'],'/style.css':['style.css','text/css']};
 export function makeServer(file=resolve(process.env.DATCORE_DB||'data/mvp.json'),clock=()=>new Date(),options={}) {
  let db;
  try{db=JSON.parse(readFileSync(file,'utf8'));}catch(e){

@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {once} from 'node:events';
 import {makeServer} from './server.mjs';
+import {encodeFixtureBatchCsv,parseFixtureBatchCsv} from './public/batch-csv.js';
 
 async function app(t,clock,options){
  const dir=mkdtempSync(join(tmpdir(),'datcore-')),file=join(dir,'db.json');
@@ -38,6 +39,7 @@ test('起動、静的画面、12候補、未確認候補の登録、外部オリ
  const {get,post}=await app(t);
  const home=await get('/');assert.equal(home.status,200);assert.match(await home.text(),/多言語アフィリエイト/);
  assert.equal((await get('/app.js')).status,200);assert.equal((await get('/style.css')).status,200);
+ assert.equal((await get('/batch-csv.js')).status,200);
  assert.equal((await (await get('/api/state')).json()).candidates.length,12);
  const c=await post('candidates',{name:'追加候補',region:'US-NY',kind:'宝くじ',note:'根拠未確認',confirmed:true});
  assert.equal((await post('check',{...demo,candidateId:c.id,region:'US-NY'})).status,'未確認');
@@ -297,7 +299,8 @@ test('模擬成果の一括処理は確認前に変更せず、重複を数え�
  const d=await accepted(post);
  const base={draftId:d.id,sourceId:'BATCH-FIXTURE',kind:'購入'};
  const event={...base,stage:'発生',evidence:'fixture-event'};
- const rows=[event,event,{...base,stage:'承認',evidence:'fixture-review'},{...base,stage:'入金',currency:'JPY',amountMinor:123,evidence:'fixture-payment'}];
+ const plain=[event,event,{...base,stage:'承認',evidence:'fixture-review'},{...base,stage:'入金',currency:'JPY',amountMinor:123,evidence:'fixture-payment'}];
+ const rows=parseFixtureBatchCsv(encodeFixtureBatchCsv(plain));
  const read=async()=> (await (await get('/api/state')).json()).outcomes;
  const preview=await post('outcomes/preview',{rows});
  assert.equal(preview.recorded,3);assert.equal(preview.replayed,1);
