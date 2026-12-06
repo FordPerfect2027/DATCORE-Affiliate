@@ -187,11 +187,19 @@ export function makeServer(file=resolve(process.env.DATCORE_DB||'data/mvp.json')
       if(row.stage!=='入金'&&(row.amountMinor!==undefined||row.currency!==undefined))fail(400,'通貨・入金額は入金行だけに指定できます');
       const result=recordOutcome(next,row);
       return {row:i+1,stage:row.stage,replayed:result.replayed};
-     }catch(e){if(!e.status)throw e;fail(e.status,(i+1)+'行目: '+e.message);}
+     }catch(e){
+      if(!e.status)throw e;
+      return {row:i+1,status:e.status,error:e.message};
+     }
     });
-    const recorded=results.filter(row=>!row.replayed).length;
-    const summary={fixture:true,recorded,replayed:results.length-recorded,results};
-    if(path==='/api/outcomes/preview')return send(200,{...summary,previewToken:expected});
+    const invalid=results.filter(row=>row.error);
+    const recorded=results.filter(row=>!row.error&&!row.replayed).length;
+    const summary={fixture:true,recorded,replayed:results.filter(row=>row.replayed).length,rejected:invalid.length,results};
+    if(invalid.length){
+     const first=invalid[0];
+     return send(first.status,{...summary,canApply:false,error:first.row+'行目: '+first.error});
+    }
+    if(path==='/api/outcomes/preview')return send(200,{...summary,canApply:true,previewToken:expected});
     if(!recorded)return send(200,summary);
     output=summary;
    }

@@ -336,3 +336,22 @@ test('一括入力の途中で順序・形式が不正になるか台帳が変�
  await reopened.post('outcomes/batch',{rows:[first],previewToken:beforeRestart.previewToken},409);
  assert.equal((await (await reopened.get('/api/state')).json()).outcomes.length,1);
 });
+
+test('一括プレビューはすべてのエラー行を返し、正常行があっても確定情報を発行しない',async t=>{
+ const {post,get}=await app(t);
+ const approved=await accepted(post);
+ const base={draftId:approved.id,sourceId:'DIAG-FIXTURE',kind:'購入',evidence:'mock-only'};
+ const created={...base,stage:'発生'};
+ const rows=[{...base,stage:'承認'},created,{...base,stage:'入金',amountMinor:10,currency:'JPY'},
+  {...base,stage:'承認'},created,{...base,stage:'入金',amountMinor:10,currency:'JPY'}];
+ const result=await post('outcomes/preview',{rows},409);
+ assert.equal(result.canApply,false);
+ assert.equal(result.previewToken,undefined);
+ assert.equal(result.recorded,3);
+ assert.equal(result.replayed,1);
+ assert.equal(result.rejected,2);
+ assert.deepEqual(result.results.filter(r=>r.error).map(r=>r.row),[1,3]);
+ assert.deepEqual((await (await get('/api/state')).json()).outcomes,[]);
+ const good=await post('outcomes/preview',{rows:rows.filter((_,i)=>![0,2].includes(i))});
+ assert.equal(good.canApply,true);assert.equal(good.rejected,0);
+});

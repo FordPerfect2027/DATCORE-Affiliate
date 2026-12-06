@@ -5,7 +5,7 @@ const option=(value,label)=>{const o=el('option',label);o.value=value;return o;}
 let db, hide, renderGeneration=0, scopeReadGeneration=0;
 async function api(path,body){
  const r=await fetch('/api/'+path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
- const data=await r.json();if(!r.ok) throw new Error(data.error);return data;
+ const data=await r.json();if(!r.ok) throw Object.assign(new Error(data.error),{response:data});return data;
 }
 function feedback(message,error=false){
  const o=$('feedback');o.textContent=message;o.hidden=false;o.dataset.error=String(error);
@@ -99,11 +99,18 @@ bind($('scope'),async(v,b)=>{
  if(b.value==='draft'){await api('drafts',v);await render();feedback('下書きを作成しました');}
 });
 let batchPreview,batchGeneration=0;
+function showBatchRows(rows=[]){
+ const list=$('batch-rows');
+ list.replaceChildren();
+ for(const row of rows)tableRow(list,[row.row,row.stage??'—',row.error??(row.replayed?'登録済み':'新規')]);
+ $('batch-results').hidden=!rows.length;
+}
 function clearBatchPreview(){
  batchGeneration++;
  batchPreview=null;
  $('batch-apply').disabled=true;
  $('batch-summary').textContent='';
+ showBatchRows();
 }
 $('batch-json').addEventListener('input',clearBatchPreview);
 $('batch-example').addEventListener('click',()=>{
@@ -124,10 +131,20 @@ bind($('batch-form'),async(_values,button)=>{
  if(button?.value!=='apply'){
   clearBatchPreview();
   const generation=batchGeneration;
-  const result=await api('outcomes/preview',{rows});
+  let result;
+  try{result=await api('outcomes/preview',{rows});}
+  catch(err){
+   if(generation!==batchGeneration||$('batch-json').value!==text)return;
+   if(!Array.isArray(err.response?.results))throw err;
+   showBatchRows(err.response.results);
+   $('batch-summary').textContent='修正が必要な行が '+err.response.rejected+' 件あります。保存していません。';
+   return;
+  }
   if(generation!==batchGeneration||$('batch-json').value!==text)return;
+  if(result.canApply!==true||typeof result.previewToken!=='string')throw Error('プレビュー結果を確認できません');
   batchPreview={text,token:result.previewToken};
   $('batch-apply').disabled=false;
+  showBatchRows(result.results);
   $('batch-summary').textContent='未保存。新規 '+result.recorded+' 行、登録済み '+result.replayed+' 行。';
  }else{
   if(!batchPreview||batchPreview.text!==text)throw Error('最新の入力をプレビューしてください');
