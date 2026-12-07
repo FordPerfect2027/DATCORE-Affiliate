@@ -18,9 +18,10 @@ function wrap(handler){return async e=>{
  e?.preventDefault();
  if(busy)return;
  busy=true;
+ document.querySelector('main').setAttribute('aria-busy','true');
  try{await handler(e);}
  catch(error){notice(error.message,true);}
- finally{busy=false;}
+ finally{busy=false;document.querySelector('main').setAttribute('aria-busy','false');}
 };}
 function clearPreview(){
  preview=null;

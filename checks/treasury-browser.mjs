@@ -63,8 +63,15 @@ try{
   if(r.exceptionDetails)throw Error(r.exceptionDetails.exception?.description??r.exceptionDetails.text);
   return r.result.value;
  };
- const waitFor=(label,expression)=>until(()=>evalInPage(expression),label);
- const click=selector=>evalInPage('document.querySelector('+JSON.stringify(selector)+').click()');
+ const waitFor=async(label,expression)=>{
+  try{return await until(()=>evalInPage(expression),label);}
+  catch(error){
+   const state=await evalInPage("({feedback:document.querySelector('#workbench-feedback')?.textContent,details:document.querySelector('#plan-details')?.textContent})");
+   throw Error(error.message+' '+JSON.stringify(state),{cause:error});
+  }
+ };
+ const idle=()=>waitFor('workbench idle',"document.querySelector('main').getAttribute('aria-busy')!=='true'");
+ const click=async selector=>{await idle();return evalInPage('document.querySelector('+JSON.stringify(selector)+').click()');};
  await cdp('Runtime.enable');
  await cdp('Page.navigate',{url:root+'/treasury'});
  await waitFor('settlement row',"document.querySelector('#settlement-rows')?.textContent.includes('BROWSER-FIXTURE')");
@@ -73,6 +80,7 @@ try{
  await click('#create');
  await waitFor('created plan',"document.querySelector('#workflow-form button[value=approve]')?.disabled===false");
  const action=async(name,confirmed=true)=>{
+  await idle();
   if(confirmed)await evalInPage("document.querySelector('#workflow-form input[name=confirm]').checked=true");
   await click('#workflow-form button[value='+name+']');
  };
@@ -88,6 +96,7 @@ try{
  assert.equal(await evalInPage("document.querySelector('#proof-verify input[name=trustSha256]').value"),'');
  const {cases:[selected]}=await (await fetch(root+'/api/treasury/status')).json();
  const archive=await post('treasury/archive',{caseId:selected.id});
+ await idle();
  await evalInPage('('+String(data=>{
   const f=document.querySelector('#proof-verify');
   for(const key of ['proof','trust']){
