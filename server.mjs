@@ -6,6 +6,8 @@ import {createHmac,randomBytes,randomUUID,timingSafeEqual} from 'node:crypto';
 import {controls,summarize,newEvidence} from './evidence.mjs';
 import {makeWalletBridge} from './wallet-bridge.mjs';
 import {coordinatorView,laneById,outcomeKinds} from './dots-coordinator.mjs';
+import {queueView,enqueueDots,claimDot,completeDot} from './dot-queue.mjs';
+import {draftFixture} from './public/fixture-dot.js';
 import {buildReviewQueue} from './review-queue.mjs';
 import {summarizeAffiliateFunnel,exportAffiliateFunnelCsv,parseAffiliateFunnelFilter} from './affiliate-funnel.mjs';
 
@@ -13,11 +15,6 @@ const read = name => readFileSync(new URL(name,import.meta.url));
 const sample = JSON.parse(read('sample.json'));
 const languages = ['ja','en','pt-BR'];
 const media = ['web','x','video','email'];
-const templates = {
- ja:'これは審査用の架空原稿です。実在サービスの紹介や購入への案内はありません。',
- en:'This is fictional copy for internal review. It does not advertise a real service or invite any purchase.',
- 'pt-BR':'Este texto fictício é apenas para revisão interna. Não divulga um serviço real nem convida a uma compra.'
-};
 function fail(status,msg){throw Object.assign(new Error(msg),{status});}
 function field(x,label,max=120){
  if(typeof x!=='string'||!x.trim()||x.trim().length>max) fail(400,label+'を確認してください');
@@ -44,7 +41,7 @@ function scope(state,b,clock=new Date(),scopeEvidence=state.evidence||[]) {
 }
 const stages=['発生','承認','入金'];
 const batchFields=new Set(['draftId','sourceId','kind','stage','evidence','amountMinor','currency']);
-const site = {'/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],'/batch-csv.js':['batch-csv.js','text/javascript'],'/style.css':['style.css','text/css']};
+const site = {'/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],'/batch-csv.js':['batch-csv.js','text/javascript'],'/fixture-dot.js':['fixture-dot.js','text/javascript'],'/style.css':['style.css','text/css']};
 export function makeServer(file=resolve(process.env.DATCORE_DB||'data/mvp.json'),clock=()=>new Date(),options={}) {
  let db;
  try{db=JSON.parse(readFileSync(file,'utf8'));}catch(e){
@@ -54,6 +51,7 @@ export function makeServer(file=resolve(process.env.DATCORE_DB||'data/mvp.json')
  db.evidence??=[];
  db.dotOpinions??=[];
  db.dotRounds??=[];
+ db.dotJobs??=[];
  const wallet=makeWalletBridge({clock,fail,getState:()=>db,readBalance:options.readBalance});
  const now=()=>clock().toISOString();
  const batchKey=randomBytes(32);
@@ -109,7 +107,11 @@ export function makeServer(file=resolve(process.env.DATCORE_DB||'data/mvp.json')
     const [name,type]=site[path];
     return send(200,read('public/'+name),type);
    }
-   if(req.method==='GET'&&path==='/api/state') return send(200,db);
+   if(req.method==='GET'&&path==='/api/state'){
+    const {dotJobs,...rest}=db;
+    return send(200,rest);
+   }
+   if(req.method==='GET'&&path==='/api/dots/queue')return send(200,queueView(db,coordinatorView(db).lanes,clock().getTime()));
    if(req.method==='GET'&&path==='/api/dots') return send(200,coordinatorView(db));
    const funnelRoutes=['/api/dashboard','/api/affiliate/funnel','/api/affiliate/funnel.csv'];
    const stem=path.split('?',1)[0];
@@ -121,13 +123,14 @@ export function makeServer(file=resolve(process.env.DATCORE_DB||'data/mvp.json')
     const state=db;
     if(stem==='/api/dashboard'){
      const timestamp=clock();
+     const coordinator=coordinatorView(state);
      return send(200,{state:{candidates:state.candidates,drafts:state.drafts,outcomes:state.outcomes},
-      coordinator:coordinatorView(state),funnel:summarizeAffiliateFunnel(state,filter),reviewQueue:buildReviewQueue(state,(key,history)=>scope(state,key,timestamp,history))});
+      coordinator,queue:queueView(state,coordinator.lanes,timestamp.getTime()),funnel:summarizeAffiliateFunnel(state,filter),reviewQueue:buildReviewQueue(state,(key,history)=>scope(state,key,timestamp,history))});
     }
     if(stem==='/api/affiliate/funnel.csv')return send(200,exportAffiliateFunnelCsv(state,filter),'text/csv',{'Content-Disposition':'attachment; filename="datcore-fixture-funnel.csv"'});
     return send(200,summarizeAffiliateFunnel(state,filter));
    }
-   const routes=['/api/dots/opinion','/api/dots/dispatch','/api/check','/api/evidence','/api/candidates','/api/drafts','/api/submit','/api/review','/api/outcomes','/api/outcomes/preview','/api/outcomes/batch'];
+   const routes=['/api/dots/opinion','/api/dots/dispatch','/api/dots/enqueue','/api/dots/claim','/api/dots/complete','/api/check','/api/evidence','/api/candidates','/api/drafts','/api/submit','/api/review','/api/outcomes','/api/outcomes/preview','/api/outcomes/batch'];
    const walletAction=typeof path==='string'&&path.startsWith('/api/wallet/')?path.slice('/api/wallet/'.length):null;
    if(req.method!=='POST'||!(routes.includes(path)||walletAction)) fail(404,'機能はありません');
    if(req.headers.origin&&req.headers.origin!=='http://'+req.headers.host) fail(403,'同一オリジンのみ');
@@ -140,7 +143,14 @@ export function makeServer(file=resolve(process.env.DATCORE_DB||'data/mvp.json')
    if(path==='/api/check') return send(200,scope(db,b,clock()));
    const next=structuredClone(db);
    let output;
-   if(path==='/api/dots/opinion'){
+   if(['/api/dots/enqueue','/api/dots/claim','/api/dots/complete'].includes(path)){
+    const at=clock();
+    const verify=key=>{if(!scope(next,key,at).confirmed)fail(409,'模擬条件が確認できません');};
+    if(path==='/api/dots/enqueue')output=enqueueDots(next,coordinatorView(next).lanes,b,at.getTime(),verify,fail);
+    if(path==='/api/dots/claim')output=claimDot(next,coordinatorView(next).lanes,b,at.getTime(),fail);
+    if(path==='/api/dots/complete')output=completeDot(next,b,at.getTime(),verify,fail);
+    if(output.replayed||output.job===null)return send(200,output);
+   } else if(path==='/api/dots/opinion'){
     if(!laneById(b.laneId)||!['prefer','normal','hold'].includes(b.priority))fail(400,'仕事と優先方針を選んでください');
     output={laneId:b.laneId,priority:b.priority,reviewer:field(b.reviewer,'提案者'),note:field(b.note,'判断理由',1000),at:now()};
     next.dotOpinions.push(output);
@@ -149,7 +159,7 @@ export function makeServer(file=resolve(process.env.DATCORE_DB||'data/mvp.json')
     if(!/^[A-Za-z0-9._-]+$/.test(roundId)||!Number.isInteger(b.limit)||b.limit<1||b.limit>3)fail(400,'実行IDと仕事数（1〜3）を確認してください');
     const previous=next.dotRounds.find(r=>r.roundId===roundId);
     if(previous){
-     if(previous.limit!==b.limit)fail(409,'同じ実行IDが異なる仕事数で使われています');
+     if(previous.limit!==b.limit||previous.queued)fail(409,'同じ実行IDが異なる仕事数で使われています');
      return send(200,{...previous,replayed:true});
     }
     const picked=coordinatorView(next).lanes.filter(l=>l.priority!=='hold').slice(0,b.limit);
@@ -158,7 +168,7 @@ export function makeServer(file=resolve(process.env.DATCORE_DB||'data/mvp.json')
      const key={candidateId:'demo',region:'ZZ-DEMO',medium:'web',lang:lane.lang};
      if(!scope(next,key,clock()).confirmed)fail(409,'模擬条件が確認できません');
      const dot={worker:'fixture-dot-'+(i+1),laneId:lane.id,model:lane.model,roundId,reason:lane.reason};
-     const draft={id:randomUUID(),...key,body:templates[lane.lang],status:'下書き',createdAt:now(),dot};
+     const draft={id:randomUUID(),...key,body:draftFixture(key),status:'下書き',createdAt:now(),dot};
      next.drafts.push(draft);
      return {draftId:draft.id,...dot};
     });
@@ -178,7 +188,7 @@ export function makeServer(file=resolve(process.env.DATCORE_DB||'data/mvp.json')
     const result=scope(next,b,clock());
     if(result.status==='対象外') fail(409,'対象外の組み合わせです');
     output={id:randomUUID(),candidateId:b.candidateId,region:result.region,lang:b.lang,medium:b.medium,
-      body:templates[b.lang],status:'下書き',createdAt:now()};
+      body:draftFixture({candidateId:'demo',region:'ZZ-DEMO',medium:'web',lang:b.lang}),status:'下書き',createdAt:now()};
     next.drafts.push(output);
    } else if(path==='/api/submit'||path==='/api/review'){
     const d=next.drafts.find(x=>x.id===b.draftId);

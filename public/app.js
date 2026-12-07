@@ -1,3 +1,4 @@
+import {runDot} from './fixture-dot.js';
 import {parseFixtureBatchCsv,encodeFixtureBatchCsv,readFixtureBatchCsv} from './batch-csv.js';
 
 const $=id=>document.getElementById(id);
@@ -24,13 +25,14 @@ async function render(){
  const generation=++renderGeneration;
  const params=new URLSearchParams(Object.entries(values($('funnel-filter'))).filter(([,v])=>v));
  const query=params.size?'?'+params:'';
- const {state,funnel,reviewQueue,coordinator}=await api('dashboard'+query);
+ const {state,funnel,reviewQueue,coordinator,queue}=await api('dashboard'+query);
  if(generation!==renderGeneration)return;
  const candidate=$('candidate'),prev=candidate.value;
  const approved=$('approved'),prevDraft=approved.value;
  db=state;
  showFunnel(funnel);
  showCoordinator(coordinator);
+ showDotQueue(queue);
  $('reviewQueue').replaceChildren();
  $('reviewQueueEmpty').hidden=reviewQueue.length>0;
  for(const row of reviewQueue){
@@ -111,11 +113,28 @@ let roundId=crypto.randomUUID();
 bind($('dots-dispatch'),async(v,button)=>{
  button.disabled=true;
  try{
-  const result=await api('dots/dispatch',{roundId,limit:Number(v.limit)});
+  const result=await api('dots/enqueue',{roundId,limit:Number(v.limit)});
   roundId=crypto.randomUUID();
-  await render();feedback(result.allocations.length+'件の模擬下書きを作成しました');
+  await render();feedback(result.queued.length+'件を仕事キューに追加しました');
  }finally{button.disabled=false;}
 });
+const dotWorkerId='browser-'+crypto.randomUUID();
+const queueLabels={ready:'待機',held:'保留',leased:'処理中',complete:'完了',exhausted:'期限切れ（上限）'};
+function showDotQueue(queue){
+ $('dot-queue-counts').textContent=Object.entries(queue.counts).map(([key,n])=>queueLabels[key]+' '+n+'件').join(' / ');
+ $('dot-queue').replaceChildren();
+ for(const job of queue.recent)tableRow($('dot-queue'),[job.laneId,queueLabels[job.status],job.worker??'—',job.attempts]);
+}
+$('dot-run').onclick=async()=>{
+ $('dot-run').disabled=true;
+ try{
+  const result=await runDot(api,dotWorkerId);
+  await render();
+  feedback(result.draftId?'模擬下書きができました。人間のレビュー待ちです。':'処理できる仕事はありません。');
+ }catch(e){feedback(e.message,true);}
+ finally{$('dot-run').disabled=false;}
+};
+$('dot-refresh').onclick=()=>render().catch(e=>feedback(e.message,true));
 function showFunnel(report){
  const tbody=$('affiliateFunnel');tbody.replaceChildren();
  for(const kind of report.kinds){
@@ -257,16 +276,24 @@ async function revokeGrant(){
  const old=grant;grant=null;walletView('読み取り未許可');
  if(old)await api('wallet/revokeProposalGrant',{grantId:old.id});
 }
-$('walletForm').onchange=()=>{walletGeneration++;revokeGrant().catch(e=>feedback(e.message,true));};
+function refreshAllocation(){
+ const elements=$('walletForm').elements;
+ const enabled=elements.kind.value==='dat.buyback.preview';
+ $('allocation-label').hidden=!enabled;
+ elements.allocationBps.disabled=!enabled;
+ elements.allocationBps.required=enabled;
+}
+refreshAllocation();
+$('walletForm').onchange=()=>{refreshAllocation();walletGeneration++;revokeGrant().catch(e=>feedback(e.message,true));};
 bind($('walletForm'),async(v,b)=>{
- const scope={...v,chainId:84532};
+ const scope={token:v.token,kind:v.kind,chainId:84532,...(v.kind==='dat.buyback.preview'?{allocationBps:Number(v.allocationBps)}:{})};
  if(b.value==='grant'){
   const generation=++walletGeneration;
   await revokeGrant();
   if(generation!==walletGeneration)return;
   const issued=await api('wallet/acceptProposalGrant',{...scope,consent:true});
   const selected=values($('walletForm'));
-  if(generation!==walletGeneration||selected.token!==v.token||selected.kind!==v.kind){
+  if(generation!==walletGeneration||selected.token!==v.token||selected.kind!==v.kind||selected.allocationBps!==v.allocationBps){
    await api('wallet/revokeProposalGrant',{grantId:issued.id});return;
   }
   grant=issued;walletView(v.token+' / '+v.kind+' を許可しました。読み取りはまだ実行していません。');
@@ -286,6 +313,11 @@ bind($('walletForm'),async(v,b)=>{
  }
 });
 function formatSnapshot(snapshot){
+ if(snapshot.mode==='buyback-and-burn-preview'){
+  return ['DAT 買い戻し・バーン模擬予算（実行なし） / '+snapshot.allocationBps+' bps',
+   ...snapshot.currencies.map(c=>c.currency+' 模擬総入金 '+c.grossSettledMinor+' / 模擬予算 '+c.illustrativeBudgetMinor+'（最小単位）'),
+   snapshot.currencies.length?'実残高や手数料控除後の資金ではありません。':'模擬入金はありません。'].join('\n');
+ }
  if(snapshot.balanceRaw!==undefined)return '模擬残高（最小単位） '+snapshot.balanceRaw;
  const line=o=>Object.entries(o).map(([stage,count])=>stage+' '+count+'件').join(' / ');
  return ['模擬成果合計　'+line(snapshot.outcomes),...snapshot.groups.map(g=>g.region+' / '+g.medium+' / '+g.lang+'　'+line(g.outcomes))].join('\n');

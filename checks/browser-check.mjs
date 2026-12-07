@@ -61,9 +61,11 @@ try{
  await button('人間の意見を記録').click();
  await p.locator('#dot-lanes').getByText('市場担当｜成約を優先検証').waitFor();
  await p.locator('#dots-dispatch [name=limit]').fill('1');
- await button('模擬dotsに割り振る').click();
- const dot=p.locator('article').filter({hasText:'fixture-dot-1'});
- await dot.getByText('fixture-dot-1 / 取引手数料 / 人間の優先提案').waitFor();
+ await button('仕事をキューに追加').click();
+ await p.locator('#dot-queue').getByText('待機').waitFor();
+ await button('模擬dotで1件処理').click();
+ const dot=p.locator('article').filter({hasText:'人間の優先提案'});
+ await dot.getByText('取引手数料 / 人間の優先提案',{exact:false}).waitFor();
  await dot.getByRole('button',{name:'人間の承認待ちへ'}).click();
  await dot.getByRole('textbox',{name:'確認者名'}).fill('市場担当');
  await dot.getByRole('textbox',{name:'レビュー根拠'}).fill('架空成約');
@@ -71,6 +73,11 @@ try{
  await dot.getByText('模擬承認済み',{exact:false}).waitFor();
  await p.locator('#approved').selectOption({index:2});
  if(await p.locator('#outcome-kind').inputValue()!=='成約')throw Error('取引手数料の成果種別が不正');
+ await p.locator('#walletForm select[name=kind]').selectOption('dat.buyback.preview');
+ await p.locator('#walletForm input[name=allocationBps]').fill('1250');
+ await button('この範囲を許可').click();
+ await button('読み取る').click();
+ await p.getByText('DAT 買い戻し・バーン模擬予算（実行なし）',{exact:false}).waitFor();
  if(errors.length)throw Error(errors.join(','));
  console.log('Chromium UI: 地域・媒体判定 → 実案件の承認拒否 → pt-BR下書き → 模擬承認 → 発生/承認/入金 → 重複再送 → reload → 人間の意見 → dots配分 → 成約選択 PASS');
 }finally{

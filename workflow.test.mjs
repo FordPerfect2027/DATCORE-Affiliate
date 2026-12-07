@@ -1,4 +1,7 @@
 import {test} from 'node:test';
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -22,7 +25,7 @@ async function app(t,clock,options){
    else assert.equal(r.status,status,JSON.stringify(result));
    return result;
   };
-  return {get,post,close:()=>new Promise(resolve=>server.close(resolve))};
+  return {get,post,port:server.address().port,close:()=>new Promise(resolve=>server.close(resolve))};
  }
  t.after(async()=>{for(const s of servers)if(s.listening)await new Promise(resolve=>s.close(resolve));rmSync(dir,{recursive:true,force:true});});
  return {...await connect(),connect};
@@ -416,4 +419,103 @@ test('dots reject out-of-scope input and respect an all-hold decision',async t=>
  const state=await (await get('/api/state')).json();
  assert.equal(state.drafts.length,0);
  assert.equal(state.dotRounds.length,0);
+});
+
+test('parallel dots claim a queued task at most once and completion is fenced and idempotent',async t=>{
+ const {get,post,close,connect}=await app(t);
+ const batch={roundId:'queue-parallel',limit:1};
+ const queued=await post('dots/enqueue',batch);
+ assert.equal(queued.queued.length,1);
+ assert.deepEqual(await post('dots/enqueue',batch),{...queued,replayed:true});
+ await post('dots/dispatch',batch,409);
+ assert.equal((await (await get('/api/state')).json()).drafts.length,0);
+ const claims=await Promise.all(Array.from({length:20},(_,i)=>post('dots/claim',{workerId:'dot-'+i}).then(r=>({r,i}))));
+ const winners=claims.filter(c=>c.r.job);
+ assert.equal(winners.length,1);
+ const [{r,i}]=winners;
+ const input={jobId:r.job.id,workerId:'dot-'+i,token:r.token,body:'Fictional copy'};
+ await post('dots/complete',{...input,workerId:'other'},409);
+ for(const path of ['/api/state','/api/dots/queue','/api/dashboard']){
+  const raw=await (await get(path)).text();
+  assert.ok(!raw.includes(r.token));
+  assert.doesNotMatch(raw,/"hash"|"dotJobs"/);
+ }
+ await close();
+ const restarted=await connect();
+ const writes=await Promise.all(Array.from({length:10},()=>restarted.post('dots/complete',input)));
+ assert.equal(new Set(writes.map(w=>w.draftId)).size,1);
+ assert.equal(writes.filter(w=>!w.replayed).length,1);
+ await restarted.post('dots/complete',{...input,body:'different'},409);
+ const after=(await (await restarted.get('/api/state')).json()).drafts;
+ assert.deepEqual(after.map(d=>d.status),['下書き']);
+ await restarted.post('review',{...reviewer,draftId:after[0].id},409);
+});
+test('hold blocks unclaimed jobs and expired leases can be reclaimed only three times',async t=>{
+ let time=0;
+ const {get,post}=await app(t,()=>new Date(Date.UTC(2026,11,8)+time));
+ const {queued:[job]}=await post('dots/enqueue',{roundId:'expiry',limit:1});
+ const opinion=priority=>post('dots/opinion',{laneId:job.laneId,priority,reviewer:'human',note:'test'});
+ await opinion('hold');
+ assert.equal((await post('dots/claim',{workerId:'alpha'})).job,null);
+ assert.equal((await (await get('/api/dots/queue')).json()).counts.held,1);
+ await opinion('normal');
+ const first=await post('dots/claim',{workerId:'alpha'});
+ await post('dots/claim',{workerId:'alpha'},409);
+ time=30_000;
+ const firstResult={jobId:job.id,workerId:'alpha',token:first.token,body:'fixture'};
+ await post('dots/complete',firstResult,409);
+ const second=await post('dots/claim',{workerId:'beta'});
+ assert.equal(second.job.id,job.id);
+ assert.equal(second.attempt,2);
+ await post('dots/complete',firstResult,409);
+ time=60_000;
+ assert.equal((await post('dots/claim',{workerId:'gamma'})).attempt,3);
+ time=90_000;
+ assert.equal((await post('dots/claim',{workerId:'delta'})).job,null);
+ assert.equal((await (await get('/api/dots/queue')).json()).counts.exhausted,1);
+});
+test('DAT wallet previews currency-specific buyback budgets only from mock settled outcomes',async t=>{
+ const {post}=await app(t);
+ const a=await accepted(post);
+ const b=await accepted(post,{...demo,lang:'en'});
+ const add=async(d,sourceId,currency,amountMinor)=>{
+  const base={draftId:d.id,sourceId,kind:'購入',evidence:'fixture'};
+  await post('outcomes',{...base,stage:'発生'});
+  await post('outcomes',{...base,stage:'承認'});
+  if(currency)await post('outcomes',{...base,stage:'入金',currency,amountMinor});
+ };
+ await add(a,'SETTLED-USD','USD',999);
+ await add(b,'SETTLED-JPY','JPY',12345);
+ await add(a,'PENDING');
+ const request={kind:'dat.buyback.preview',token:'DAT',chainId:84532,allocationBps:1250};
+ await post('wallet/acceptProposalGrant',{...request,token:'EMA',consent:true},400);
+ await post('wallet/acceptProposalGrant',{...request,allocationBps:10001,consent:true},400);
+ const {id:grantId}=await post('wallet/acceptProposalGrant',{...request,consent:true});
+ await post('wallet/readProposalContext',{...request,grantId,allocationBps:5000},403);
+ const {snapshot}=await post('wallet/readProposalContext',{...request,grantId});
+ assert.deepEqual(snapshot.currencies,[
+  {currency:'JPY',settledOutcomes:1,grossSettledMinor:'12345',illustrativeBudgetMinor:'1543'},
+  {currency:'USD',settledOutcomes:1,grossSettledMinor:'999',illustrativeBudgetMinor:'124'}
+ ]);
+ assert.equal(snapshot.buyback,'not-executed');
+ assert.equal(snapshot.burn,'not-executed');
+ await post('wallet/executeBuyback',{...request,grantId},404);
+ await post('wallet/executeBurn',{...request,grantId},404);
+ await post('wallet/revokeProposalGrant',{grantId});
+ await post('wallet/readProposalContext',{...request,grantId},403);
+});
+
+test('two independent CLI dots share one local queue without duplicating drafts',async t=>{
+ const {get,post,port}=await app(t);
+ await post('dots/enqueue',{roundId:'two-processes',limit:1});
+ const execute=promisify(execFile);
+ const worker=fileURLToPath(new URL('dot-worker.mjs',import.meta.url));
+ const reports=await Promise.all(['dot-process-a','dot-process-b'].map(async id=>{
+  const {stdout}=await execute(process.execPath,[worker,id,String(port)],{timeout:10000});
+  return JSON.parse(stdout);
+ }));
+ assert.equal(reports.filter(r=>r.draftId).length,1);
+ assert.equal(reports.filter(r=>r.job===null).length,1);
+ const queue=await (await get('/api/dots/queue')).json();
+ assert.equal(queue.counts.complete,1);
 });

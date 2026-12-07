@@ -1,8 +1,9 @@
 import {randomUUID} from 'node:crypto';
 import {createFixtureReader} from './threecore-fixture.mjs';
+import {previewDatTreasury} from './dat-treasury-fixture.mjs';
 export const PROFILE=Object.freeze({mode:'mock-read-only',network:'Base Sepolia (fixture)',chainId:84532,signatureProvider:null,transactionProvider:null});
 const tokens=new Set(['DAT','EMA','CAWELON']);
-const scopes=new Set(['token.balance','affiliate.snapshot']);
+const scopes=new Set(['token.balance','affiliate.snapshot','dat.buyback.preview']);
 const stages=['発生','承認','入金'];
 const emptyCounts=()=>Object.fromEntries(stages.map(s=>[s,0]));
 
@@ -33,7 +34,8 @@ export function makeWalletBridge({clock,fail,getState,readBalance=createFixtureR
  function sweep(now){for(const [id,{grant}] of grants)if(grant.expiresAt<=now)revoke(id);}
  function validate(b){
   if(!scopes.has(b.kind)||!tokens.has(b.token)||b.chainId!==PROFILE.chainId)fail(400,'許可できないネットワーク・資産・読み取り種別です');
-  if(b.kind==='affiliate.snapshot'&&b.token!=='DAT')fail(400,'成果集計はDATの試作のみです');
+  if(b.kind!=='token.balance'&&b.token!=='DAT')fail(400,'この読み取りはDATの試作のみです');
+  if(b.kind==='dat.buyback.preview'&&(!Number.isInteger(b.allocationBps)||b.allocationBps<0||b.allocationBps>10_000))fail(400,'模擬配分率は0〜10000 bpsです');
  }
  return async function wallet(action,b){
   const now=clock().getTime();sweep(now);
@@ -41,7 +43,7 @@ export function makeWalletBridge({clock,fail,getState,readBalance=createFixtureR
    validate(b);
    if(b.consent!==true)fail(400,'明示的な読み取り許可が必要です');
    if(grants.size>=cap)fail(429,'許可数上限です。失効または解除後に再試行してください');
-   const grant={id:randomUUID(),kind:b.kind,token:b.token,chainId:b.chainId,expiresAt:now+ttl};
+   const grant={id:randomUUID(),kind:b.kind,token:b.token,chainId:b.chainId,...(b.kind==='dat.buyback.preview'?{allocationBps:b.allocationBps}:{}),expiresAt:now+ttl};
    grants.set(grant.id,{grant,controller:new AbortController()});
    return {...grant,profile:PROFILE};
   }
@@ -49,7 +51,7 @@ export function makeWalletBridge({clock,fail,getState,readBalance=createFixtureR
   if(action!=='readProposalContext')fail(404,'読み取り機能のみです');
   validate(b);
   const entry=grants.get(b.grantId);
-  if(!entry||['kind','token','chainId'].some(k=>b[k]!==entry.grant[k]))fail(403,'許可範囲外、期限切れ、または解除済みです');
+  if(!entry||['kind','token','chainId'].some(k=>b[k]!==entry.grant[k])||(b.kind==='dat.buyback.preview'&&entry.grant.allocationBps!==b.allocationBps))fail(403,'許可範囲外、期限切れ、または解除済みです');
   const isCurrent=()=>{sweep(clock().getTime());return grants.get(b.grantId)===entry;};
   let snapshot;
   if(b.kind==='token.balance'){
@@ -65,7 +67,8 @@ export function makeWalletBridge({clock,fail,getState,readBalance=createFixtureR
     if(e.status===502)throw e;
     fail(502,'模擬残高を読み取れませんでした');
    }finally{pending--;}
-  }else snapshot=summarizeAffiliate(getState());
+  }else if(b.kind==='dat.buyback.preview')snapshot=previewDatTreasury(getState(),entry.grant.allocationBps);
+  else snapshot=summarizeAffiliate(getState());
   return {profile:PROFILE,token:b.token,kind:b.kind,snapshot};
  };
 }
