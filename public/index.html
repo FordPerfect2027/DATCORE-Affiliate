@@ -1,6 +1,6 @@
 <!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>DATCORE Affiliate Lab</title><link rel="stylesheet" href="/style.css">
-<header><p class="eyebrow">DATCORE / INTERNAL TESTNET 0.27</p><h1>多言語アフィリエイト・テストネット</h1><p>世界の提携先を見つけ、現地の言葉で届ける。</p></header>
+<header><p class="eyebrow">DATCORE / INTERNAL TESTNET 0.47</p><h1>多言語アフィリエイト・テストネット</h1><p>世界の提携先を見つけ、現地の言葉で届ける。</p></header>
 <main>
 <p class="notice">内部用・模擬データ。外部公開・提携申請・送金機能なし。実在候補は条件未確認のため承認不可。</p>
 <section><h2>00　DATCOREとdotsの協業</h2>
@@ -44,4 +44,8 @@
 <p>模擬 Base Sepolia（84532）。実ウォレットやRPCには接続しません。明示した読み取りだけが5分間有効です。</p>
 <form id="walletForm"><label>資産<select name="token"><option>DAT</option><option>EMA</option><option>CAWELON</option></select></label><label>読み取り対象<select name="kind"><option value="token.balance">模擬残高（最小単位）</option><option value="affiliate.snapshot">DATの模擬成果集計（地域・媒体・言語別）</option><option value="dat.buyback.preview">DAT買い戻し・バーンの模擬予算</option></select></label><label id="allocation-label" hidden>試算配分（bps、100 bps = 1%）<input name="allocationBps" type="number" min="0" max="10000" step="1" value="0" disabled></label><button value="grant">この範囲を許可</button><button value="read" disabled>読み取る</button><button value="revoke" disabled>許可を解除</button></form>
 <pre id="walletResult" aria-live="polite">読み取り未許可</pre></section>
-</main><output id="feedback" role="status" aria-live="polite" hidden></output><script src="/app.js" type="module"></script></html>
+<section><h2>07　模擬運用の状態</h2>
+<p>承認・入金待ちの経過時間と、通貨別の模擬入金。換算・合算は行いません。</p>
+<button type="button" id="ops-refresh">運用集計を更新</button> <a href="/api/operations.csv" download>運用集計CSVを保存</a>
+<p id="ops-queue" aria-live="polite"></p><div class="scroll"><table><thead><tr><th>経路</th><th>発生</th><th>承認待ち<br>24h未満 / 7日未満 / 7日以上 / 不明</th><th>入金待ち<br>24h未満 / 7日未満 / 7日以上 / 不明</th><th>入金済み（金額は最小単位）</th></tr></thead><tbody id="ops-lanes"></tbody></table></div></section>
+<section><h2>08　DAT模擬執行</h2><p>模擬入金の照合、承認と署名、買い戻し・バーンの証跡を確認できます。</p><a href="/treasury">模擬資金管理を開く</a></section></main><output id="feedback" role="status" aria-live="polite" hidden></output><script src="/app.js" type="module"></script></html>

@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="ja">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DATCORE 模擬資金管理</title><link rel="stylesheet" href="/style.css"><script src="/treasury.js" type="module"></script></head>
+<body><header><p class="eyebrow">DATCORE · オフライン模擬ワークベンチ</p><h1>入金照合とDAT模擬執行</h1><a href="/">アフィリエイト画面へ</a></header>
+<main><p class="notice">模擬専用。実データ・秘密鍵を入力しないでください。Wallet本体やチェーンに接続せず、実送金や実際の買い戻し・バーンは行いません。画面の案件は1時間またはサーバー終了までです。</p>
+<section><h2>1. 模擬入金を照合する</h2>
+<p>先にアフィリエイト画面で、模擬成果を入金まで記録してください。明細は1通貨ずつ照合し、最小通貨単位の整数を使います。</p>
+<button id="refresh" type="button">一覧を更新</button> <button id="fill" type="button">未使用の模擬入金で入力例を作る</button>
+<div class="scroll"><table><thead><tr><th>模擬成果ID</th><th>通貨</th><th>金額</th><th>状態</th></tr></thead><tbody id="settlement-rows"></tbody></table></div>
+<form id="statement-form">
+<label>明細ID<input name="statementId" required maxlength="100" value="DUMMY-STATEMENT-1"></label>
+<label>通貨<select name="currency"><option>USD</option><option>JPY</option><option>CAD</option><option>GBP</option><option>BRL</option><option>AUD</option></select></label>
+<label>配分率（bps）<input type="number" name="allocationBps" min="1" max="10000" value="1250" required></label>
+<label>署名方式<select name="policy"><option value="classical">Ed25519</option><option value="dual-required">Ed25519 + ML-DSA-65</option></select></label>
+<label for="statement-file">模擬明細CSV（任意）<input id="statement-file" type="file" accept=".csv,text/csv"></label>
+<label>明細CSV<textarea name="csv" rows="4" required placeholder="sourceId,amountMinor"></textarea></label>
+<button type="submit" value="preview">明細を照合</button>
+<button id="create" type="submit" value="create" disabled>模擬計画を作成</button></form>
+<p id="reconcile-summary" aria-live="polite"></p>
+<div class="scroll"><table><thead><tr><th>行</th><th>ID</th><th>金額</th><th>照合結果</th></tr></thead><tbody id="preview-lines"></tbody></table></div></section>
+<section><h2>2. 模擬計画を承認して署名依頼を扱う</h2>
+<label>作業する模擬案件<select id="case-picker"><option value="">選択してください</option></select></label>
+<div id="case-panel" hidden>
+<dl id="plan-details"></dl>
+<form id="workflow-form">
+<label>担当者（模擬名）<input name="reviewer" maxlength="140"></label>
+<label>理由<input name="reason" maxlength="600"></label>
+<label>対象の模擬操作を確認した<input name="confirm" type="checkbox"></label>
+<button type="submit" value="approve">計画を模擬承認</button>
+<button type="submit" value="request">署名依頼を表示</button>
+<button type="submit" value="cancel">署名依頼を取消</button>
+<button type="submit" value="renew">署名依頼を再発行</button>
+<button type="submit" value="sign">模擬Walletで署名</button>
+<button type="submit" value="accept">署名応答を照合して模擬買い戻し</button>
+<button type="submit" value="burn">買い戻し結果を確認して模擬バーン</button>
+<button type="submit" value="archive">証跡を準備</button>
+<button type="submit" value="discard">案件を破棄</button>
+</form>
+<label>署名依頼（JSON・読み取り専用）<textarea id="wallet-request" rows="5" readonly></textarea></label>
+<button id="download-request" type="button" disabled>署名依頼JSONを保存</button>
+<label for="signature-file">模擬署名応答JSONを読み込む（任意）<input id="signature-file" type="file" accept=".json,application/json"></label>
+<label>署名応答（JSON）<textarea id="wallet-response" rows="5"></textarea></label>
+<button id="download-response" type="button" disabled>署名応答JSONを保存</button>
+<h3>模擬操作履歴</h3><ol id="action-history"></ol>
+</div></section>
+<section><h2>3. 証跡を保存し、別経路の照合値で検証する</h2>
+<p>信頼ファイルの照合値は、ファイルとは別経路で受け取ってください。この画面は作成結果の照合値を検証欄に自動入力しません。</p>
+<p id="export-hash" aria-live="polite"></p>
+<button id="download-proof" type="button" disabled>proof.json を保存</button>
+<button id="download-trust" type="button" disabled>trust.json を保存</button>
+<form id="proof-verify">
+<label>proof.json<input name="proof" type="file" accept=".json,application/json" required></label>
+<label>trust.json<input name="trust" type="file" accept=".json,application/json" required></label>
+<label>別経路で確認したSHA-256<input name="trustSha256" required maxlength="64" pattern="[a-f0-9]{64}" spellcheck="false"></label>
+<button>証跡を検証</button>
+</form><pre id="verify-result" aria-live="polite"></pre></section>
+<output id="workbench-feedback" aria-live="polite"></output>
+</main></body></html>

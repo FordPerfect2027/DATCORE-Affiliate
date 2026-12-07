@@ -56,7 +56,7 @@ function checkHandoff(handoff,proof,trusted){
  check(isDeepStrictEqual(signatures,proof.signatures),'ARCHIVE_HANDOFF_SIGNATURE_MISMATCH');
 }
 
-export function exportTreasuryProof(directory,proof,{expectedPlanHash,policy,trusted,simulatorTrusted,handoff}={}){
+export function makeTreasuryArchiveFiles(proof,{expectedPlanHash,policy,trusted,simulatorTrusted,handoff}={}){
  check(hex(expectedPlanHash)&&Object.hasOwn(policyAlgorithms,policy),'INVALID_ARCHIVE_TRUST');
  check(verifyTreasuryProof(proof,{expectedPlanHash,policy,trusted,simulatorTrusted}),'INVALID_TREASURY_PROOF');
  const hasHandoff=handoff!==undefined;
@@ -67,11 +67,18 @@ export function exportTreasuryProof(directory,proof,{expectedPlanHash,policy,tru
   trustedWalletKeys:Object.fromEntries(policyAlgorithms[policy].map(type=>[type,keyToText(trusted[type],type)])),
   simulatorKey:keyToText(simulatorTrusted,'ed25519')
  };
- const target=resolve(directory), trustBytes=json(trust);
+ const trustBytes=json(trust);
+ return {trust:trustBytes,proof:json({schema:hasHandoff?proofWithHandoff:proofSchema,fixture:true,proof,...(hasHandoff?{handoff}:{})}),
+  trustSha256:digest(trustBytes),expectedPlanHash};
+}
+
+export function exportTreasuryProof(directory,proof,options){
+ const files=makeTreasuryArchiveFiles(proof,options);
+ const target=resolve(directory);
  mkdirSync(target,{mode:0o700}); // Existing directories must not be overwritten.
  const created=[];
  try{
-  for(const [name,bytes] of [['proof.json',json({schema:hasHandoff?proofWithHandoff:proofSchema,fixture:true,proof,...(hasHandoff?{handoff}:{})})],['trust.json',trustBytes]]){
+  for(const [name,bytes] of [['proof.json',files.proof],['trust.json',files.trust]]){
    const path=join(target,name), fd=openSync(path,'wx',0o600);
    created.push(path);
    try{writeFileSync(fd,bytes);}finally{closeSync(fd);}
@@ -81,12 +88,19 @@ export function exportTreasuryProof(directory,proof,{expectedPlanHash,policy,tru
   try{rmdirSync(target);}catch{}
   throw error;
  }
- return {trustSha256:digest(trustBytes),expectedPlanHash};
+ return {trustSha256:files.trustSha256,expectedPlanHash:files.expectedPlanHash};
 }
 
 export function verifyTreasuryArchive(directory,expectedTrustSha256){
  check(hex(expectedTrustSha256),'TRUST_SHA256_REQUIRED');
- const trustBytes=readBounded(join(directory,'trust.json'),16*1024);
+ const trust=readBounded(join(directory,'trust.json'),16*1024);
+ check(digest(trust)===expectedTrustSha256,'TRUST_SHA256_MISMATCH');
+ return verifyTreasuryArchiveBytes(trust,readBounded(join(directory,'proof.json'),64*1024),expectedTrustSha256);
+}
+
+export function verifyTreasuryArchiveBytes(trustBytes,proofBytes,expectedTrustSha256){
+ check(hex(expectedTrustSha256),'TRUST_SHA256_REQUIRED');
+ check(trustBytes instanceof Uint8Array&&proofBytes instanceof Uint8Array&&trustBytes.byteLength<=16*1024&&proofBytes.byteLength<=64*1024,'ARCHIVE_FILE_TOO_LARGE');
  check(digest(trustBytes)===expectedTrustSha256,'TRUST_SHA256_MISMATCH');
  const trust=parse(trustBytes);
  const hasHandoff=trust?.schema===trustWithHandoff;
@@ -97,7 +111,7 @@ export function verifyTreasuryArchive(directory,expectedTrustSha256){
  check(fields(trust.trustedWalletKeys,algorithms),'INVALID_ARCHIVE_TRUST');
  const trusted=Object.fromEntries(algorithms.map(type=>[type,textToKey(trust.trustedWalletKeys[type],type)]));
  const simulatorTrusted=textToKey(trust.simulatorKey,'ed25519');
- const archive=parse(readBounded(join(directory,'proof.json'),64*1024));
+ const archive=parse(proofBytes);
  check(fields(archive,['schema','fixture','proof',...(hasHandoff?['handoff']:[])])&&
   archive.schema===(hasHandoff?proofWithHandoff:proofSchema)&&archive.fixture===true,'INVALID_ARCHIVE_PROOF');
  const {proof}=archive;

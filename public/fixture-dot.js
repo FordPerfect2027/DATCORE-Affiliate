@@ -10,6 +10,12 @@ export function draftFixture(job){
 export async function runDot(api,workerId,adapter=draftFixture){
  const claim=await api('dots/claim',{workerId});
  if(!claim.job)return {job:null};
- const body=await adapter(claim.job);
- return api('dots/complete',{jobId:claim.job.id,workerId,token:claim.token,body});
+ const binding={jobId:claim.job.id,workerId,token:claim.token};
+ let body;
+ try{body=await adapter(claim.job);}
+ catch(error){
+  try{await api('dots/release',binding);}catch{/* If release cannot reach the server, the lease still expires. */}
+  throw error;
+ }
+ return api('dots/complete',{...binding,body});
 }

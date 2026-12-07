@@ -135,6 +135,21 @@ $('dot-run').onclick=async()=>{
  finally{$('dot-run').disabled=false;}
 };
 $('dot-refresh').onclick=()=>render().catch(e=>feedback(e.message,true));
+let opsGeneration=0;
+async function refreshOperations(){
+ const generation=++opsGeneration;
+ const report=await api('operations');
+ if(generation!==opsGeneration)return;
+ const body=$('ops-lanes');body.replaceChildren();
+ const names={all:'全体',manual:'手動', 'affiliate-ja':'紹介 / 日本語','affiliate-en':'紹介 / 英語','fee-pt-BR':'手数料 / ポルトガル語'};
+ for(const r of [report.overall,...report.lanes]){
+  const curr=Object.entries(r.currencies).map(([code,v])=>code+' '+v.minor+'（'+v.settled+'件）').join(' / ');
+  tableRow(body,[names[r.id],r.total,Object.values(r.approvalPending).join(' / '),Object.values(r.paymentPending).join(' / '),curr||'—']);
+ }
+ const q=report.queue;
+ $('ops-queue').textContent='返却された仕事 '+q.everReleased+'件 / 再試行 '+q.retried+'件 / 上限終了 '+q.exhausted+'件';
+}
+$('ops-refresh').onclick=()=>refreshOperations().catch(e=>feedback(e.message,true));
 function showFunnel(report){
  const tbody=$('affiliateFunnel');tbody.replaceChildren();
  for(const kind of report.kinds){
@@ -323,3 +338,4 @@ function formatSnapshot(snapshot){
  return ['模擬成果合計　'+line(snapshot.outcomes),...snapshot.groups.map(g=>g.region+' / '+g.medium+' / '+g.lang+'　'+line(g.outcomes))].join('\n');
 }
 render().catch(err=>feedback(err.message,true));
+refreshOperations().catch(err=>feedback(err.message,true));

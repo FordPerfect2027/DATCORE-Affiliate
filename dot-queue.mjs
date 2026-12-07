@@ -18,6 +18,7 @@ export function queueView(state,lanes,at){
   if(state==='ready'&&held.has(j.laneId))state='held';
   counts[state]++;
   return {id:j.id,laneId:j.laneId,lang:j.key.lang,attempts:j.attempts,status:state,
+   lastReleasedAt:j.lastReleasedAt??null,enqueuedAt:j.enqueuedAt??null,
    worker:['leased','complete'].includes(state)?j.lease.workerId:null,draftId:j.draftId??null};
  });
  return {counts,recent:rows.slice(-30).reverse()};
@@ -35,7 +36,7 @@ export function enqueueDots(state,lanes,{roundId,limit},at,verify,fail){
  const queued=queue.map(lane=>{
   const key={candidateId:'demo',region:'ZZ-DEMO',medium:'web',lang:lane.lang};
   verify(key);
-  const job={id:randomUUID(),roundId,key,laneId:lane.id,model:lane.model,reason:lane.reason,attempts:0};
+  const job={id:randomUUID(),roundId,key,laneId:lane.id,model:lane.model,reason:lane.reason,attempts:0,enqueuedAt:new Date(at).toISOString()};
   state.dotJobs.push(job);
   return {id:job.id,laneId:job.laneId};
  });
@@ -71,4 +72,14 @@ export function completeDot(state,{jobId,workerId,token,body},at,verify,fail){
  job.draftId=draftId;
  job.resultHash=resultHash;
  return {fixture:true,draftId,replayed:false};
+}
+
+export function releaseDot(state,{jobId,workerId,token},at,fail){
+ if(typeof token!=='string'||!/^[a-f0-9]{64}$/.test(token))fail(400,'担当情報を確認してください');
+ const job=state.dotJobs.find(j=>j.id===jobId);
+ if(!job||status(job,at)!=='leased'||workerId!==job.lease.workerId||tokenHash(token)!==job.lease.hash)
+  fail(409,'返却できる有効な担当情報がありません');
+ delete job.lease;
+ job.lastReleasedAt=new Date(at).toISOString();
+ return {fixture:true,jobId,status:status(job,at),attempt:job.attempts};
 }
