@@ -358,3 +358,62 @@ test('一括プレビューはすべてのエラー行を返し、正常行が�
  const good=await post('outcomes/preview',{rows:rows.filter((_,i)=>![0,2].includes(i))});
  assert.equal(good.canApply,true);assert.equal(good.rejected,0);
 });
+
+test('dots dispatch follows human input, records distinct revenue models, and learns from paid results', async t=>{
+ const {get,post,close,connect}=await app(t);
+ const lanes=async request=>(await (await request('/api/dots')).json()).lanes;
+ const opinion=(laneId,priority)=>post('dots/opinion',{laneId,priority,reviewer:'現地担当',note:'この市場の検証順を変更'});
+ await opinion('affiliate-en','hold');
+ await opinion('fee-pt-BR','prefer');
+ const one=await post('dots/dispatch',{roundId:'ROUND-1',limit:2});
+ assert.deepEqual(one.allocations.map(a=>a.laneId),['fee-pt-BR','affiliate-ja']);
+ assert.equal(new Set(one.allocations.map(a=>a.worker)).size,2);
+ const [fee,affiliate]=one.allocations;
+ const drafts=(await (await get('/api/state')).json()).drafts;
+ assert.equal(drafts.length,2);
+ assert.ok(drafts.every(d=>d.status==='下書き'&&d.region==='ZZ-DEMO'));
+ assert.equal(drafts.find(d=>d.id===fee.draftId).lang,'pt-BR');
+ const payload={draftId:fee.draftId,sourceId:'DEAL-1',kind:'成約',evidence:'fixture-deal'};
+ await post('outcomes',{...payload,stage:'発生'},409);
+ for(const a of one.allocations){
+  await post('submit',{draftId:a.draftId});
+  await post('review',{...reviewer,draftId:a.draftId});
+ }
+ await post('outcomes',{...payload,kind:'購入',stage:'発生'},409);
+ await post('outcomes',{...payload,draftId:affiliate.draftId,stage:'発生'},409);
+ await post('outcomes',{...payload,stage:'発生'});
+ await post('outcomes',{...payload,stage:'承認'});
+ assert.equal((await lanes(get)).find(l=>l.id===fee.laneId).counts.入金,0);
+ const credit={...payload,stage:'入金',amountMinor:900,currency:'USD'};
+ await post('outcomes',credit);
+ assert.equal((await post('outcomes',credit)).replayed,true);
+ await post('outcomes',{...payload,draftId:affiliate.draftId,kind:'購入',stage:'発生'},409);
+ const after=(await lanes(get)).find(l=>l.id===fee.laneId);
+ assert.deepEqual(after.counts,{発生:1,承認:1,入金:1});
+ assert.deepEqual(after.paidMinor,{USD:'900'});
+ const deals=(await (await get('/api/affiliate/funnel?kind=deal')).json()).kinds;
+ assert.deepEqual(deals.map(d=>d.outcomes.入金),[1]);
+ await opinion('fee-pt-BR','normal');
+ assert.equal((await lanes(get))[0].id,fee.laneId);
+ assert.match((await lanes(get))[0].reason,/模擬入金/);
+ await close();
+ const afterRestart=await connect();
+ const replay=await afterRestart.post('dots/dispatch',{roundId:'ROUND-1',limit:2});
+ assert.deepEqual(replay,{...one,replayed:true});
+ await afterRestart.post('dots/dispatch',{roundId:'ROUND-1',limit:1},409);
+ const next=await afterRestart.post('dots/dispatch',{roundId:'ROUND-2',limit:1});
+ assert.deepEqual(next.allocations.map(a=>a.laneId),[fee.laneId]);
+});
+
+test('dots reject out-of-scope input and respect an all-hold decision',async t=>{
+ const {get,post}=await app(t);
+ await post('dots/opinion',{laneId:'real-market',priority:'prefer',reviewer:'test',note:'fake'},400);
+ await post('dots/dispatch',{roundId:'bad',limit:4},400);
+ for(const laneId of ['affiliate-ja','affiliate-en','fee-pt-BR']){
+  await post('dots/opinion',{laneId,priority:'hold',reviewer:'test',note:'hold fixture'});
+ }
+ await post('dots/dispatch',{roundId:'HOLD',limit:3},409);
+ const state=await (await get('/api/state')).json();
+ assert.equal(state.drafts.length,0);
+ assert.equal(state.dotRounds.length,0);
+});

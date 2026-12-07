@@ -1,6 +1,6 @@
-# DATCORE 多言語アフィリエイト・テストネット v0.19
+# DATCORE 多言語アフィリエイト・テストネット v0.20
 
-社内試作。既存ThreeCore Wallet、GitHub、Windows側既存ファイルは変更しない。外部通信、事業者への申請、公開、送金、賭け、購入、APIキーは不要。Node.js 20以上のみ。本体の依存パッケージはゼロ。
+ローカル模擬試作。協業ループはREADMEの「v0.20 で動く協業ループ」を参照。外部通信、事業者への申請、公開、送金、賭け、購入、APIキーは不要。Node.js 20以上のみ。本体の依存パッケージはゼロ。
 
 ## Windowsで起動
 
@@ -33,7 +33,7 @@ npm start
 
 ## テスト
 
-`npm test` で依存なしのAPIテスト29本（ML-DSA未対応のNodeでは関連5本をスキップ）。checks/browser-check.mjs は Playwright と Chromium が別途利用できる環境での任意の画面試験用。市場調査は同梱の DATCORE-Market-Review.md。
+`npm test` で依存なしの自動テスト（ML-DSA未対応のNodeでは関連5本をスキップ）。checks/browser-check.mjs は Playwright と Chromium が別途利用できる環境での任意の画面試験用。市場調査は同梱の DATCORE-Market-Review.md。
 
 ## v0.2 新機能
 

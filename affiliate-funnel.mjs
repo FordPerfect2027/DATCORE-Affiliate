@@ -1,7 +1,7 @@
 import {summarizeAffiliate} from './wallet-bridge.mjs';
 import {dateJST} from './evidence.mjs';
 
-const kinds=Object.freeze({purchase:'購入',signup:'申込み'});
+const kinds=Object.freeze({purchase:'購入',signup:'申込み',deal:'成約'});
 const languages=['ja','en','pt-BR'];
 function calendarDate(value){
  if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value)||value.slice(0,4)==='0000')return false;

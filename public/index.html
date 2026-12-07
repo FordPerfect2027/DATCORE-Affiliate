@@ -1,8 +1,13 @@
 <!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>DATCORE Affiliate Lab</title><link rel="stylesheet" href="/style.css">
-<header><p class="eyebrow">DATCORE / INTERNAL TESTNET 0.19</p><h1>多言語アフィリエイト・テストネット</h1><p>世界の提携先を見つけ、現地の言葉で届ける。</p></header>
+<header><p class="eyebrow">DATCORE / INTERNAL TESTNET 0.20</p><h1>多言語アフィリエイト・テストネット</h1><p>世界の提携先を見つけ、現地の言葉で届ける。</p></header>
 <main>
 <p class="notice">内部用・模擬データ。外部公開・提携申請・送金機能なし。実在候補は条件未確認のため承認不可。</p>
+<section><h2>00　DATCOREとdotsの協業</h2>
+<p>人間の意見と模擬入金を基に、DATCOREが仕事を割り振ります。dotsは固定の模擬ワーカーです。外部取引や公開は行いません。</p>
+<form id="dot-opinion"><label>仕事<select name="laneId" required></select></label><label>方針<select name="priority"><option value="prefer">優先提案</option><option value="hold">保留</option><option value="normal">通常に戻す</option></select></label><label>提案者<input name="reviewer" required maxlength="120"></label><label>理由<input name="note" required maxlength="1000"></label><button>人間の意見を記録</button></form>
+<form id="dots-dispatch"><label>仕事数の上限<input name="limit" type="number" min="1" max="3" value="3" required></label><button>模擬dotsに割り振る</button></form>
+<div class="scroll"><table><thead><tr><th>仕事</th><th>配分判断</th><th>人間の意見</th><th>割り振り</th><th>発生 / 承認 / 入金</th><th>通貨別模擬入金（最小単位）</th></tr></thead><tbody id="dot-lanes"></tbody></table></div></section>
 <section><h2>01　提携候補の台帳</h2><div class="scroll"><table><thead><tr><th>候補</th><th>地域</th><th>区分</th><th>区分・確認メモ</th></tr></thead><tbody id="candidates"></tbody></table></div>
 <details><summary>未確認候補を追加</summary><form id="add"><label>候補名 <input name="name" required></label><label>地域コード <input name="region" placeholder="CA-ON" required></label><label>製品区分 <input name="kind" required></label><label>公式根拠・未確認事項 <input name="note" required></label><button>追加</button></form></details></section>
 <section><h2>02　条件チェックと多言語の下書き</h2><form id="scope"><label>候補<select id="candidate" name="candidateId"></select></label><label>対象地域<input name="region" value="ZZ-DEMO" required></label><label>媒体<select name="medium"><option value="web">自社Web</option><option value="x">X（主軸）</option><option value="video">動画</option><option value="email">メール</option></select></label><label>発信言語<select name="lang"><option value="ja">日本語</option><option value="en">English</option><option value="pt-BR">Português (Brasil)</option></select></label><button name="action" value="check">条件を確認</button><button name="action" value="draft">下書きを作成</button></form><p id="checks"></p>
@@ -13,7 +18,7 @@
 <p id="reviewQueueEmpty">対象案件はありません。</p><div class="scroll"><table><thead><tr><th>候補</th><th>地域・媒体・言語</th><th>判定</th><th>確認済み</th><th>期限切れ</th><th>原稿確認待ち</th><th>次の期限</th><th>操作</th></tr></thead><tbody id="reviewQueue"></tbody></table></div></details></section>
 <section><h2>03　下書きと人間のレビュー</h2><p>試作では確認者名を入力して記録します。公開を意味する承認はありません。</p><div id="drafts"></div></section>
 <section><h2>04　模擬成果</h2><p>事業者成果IDごとに発生・承認・入金を追記します。入金額は最小通貨単位で記録します。</p>
-<form id="record"><label>模擬承認済み原稿<select name="draftId" id="approved" required></select></label><label>成果ID<input name="sourceId" placeholder="DUMMY-001" required></label><label>成果種別<select name="kind"><option>購入</option><option>申込み</option></select></label><label>段階<select name="stage"><option>発生</option><option>承認</option><option>入金</option></select></label><label>根拠参照<input name="evidence" placeholder="模擬レポート行番号" required></label><label>入金額<input name="amountMinor" type="number" min="1" step="1"></label><label>通貨<select name="currency"><option>JPY</option><option>USD</option><option>CAD</option><option>GBP</option><option>BRL</option><option>AUD</option></select></label><button id="recordButton">記録</button></form>
+<form id="record"><label>模擬承認済み原稿<select name="draftId" id="approved" required></select></label><label>成果ID<input name="sourceId" placeholder="DUMMY-001" required></label><label>成果種別<select id="outcome-kind" name="kind"><option>購入</option><option>申込み</option></select></label><label>段階<select name="stage"><option>発生</option><option>承認</option><option>入金</option></select></label><label>根拠参照<input name="evidence" placeholder="模擬レポート行番号" required></label><label>入金額<input name="amountMinor" type="number" min="1" step="1"></label><label>通貨<select name="currency"><option>JPY</option><option>USD</option><option>CAD</option><option>GBP</option><option>BRL</option><option>AUD</option></select></label><button id="recordButton">記録</button></form>
 <details><summary>模擬成果をまとめて登録</summary>
 <p>CSVかJSON配列で1～25行。模擬データのみ。プレビューで新規・登録済みを確認してから確定します。</p>
 <button type="button" id="batch-example">選択した模擬原稿で例を入力</button><label>CSVファイルを選択（UTF-8、16 KB以下）<input type="file" id="batch-file" accept=".csv,text/csv"></label>
@@ -22,10 +27,10 @@
 <p id="batch-summary" aria-live="polite"></p>
 <div class="scroll" id="batch-results" hidden><table><thead><tr><th scope="col">行</th><th scope="col">段階</th><th scope="col">判定</th></tr></thead><tbody id="batch-rows"></tbody></table></div></details>
 <p id="totals"></p><div class="scroll"><table><thead><tr><th>事業者成果ID</th><th>種別</th><th>発生</th><th>承認</th><th>入金</th></tr></thead><tbody id="outcomes"></tbody></table></div></section>
-<section><h2>05　購入・申込みの進捗内訳</h2>
+<section><h2>05　購入・申込み・成約の進捗内訳</h2>
 <p>模擬成果です。ここでの絞り込みは上の明細を変更しません。期間に発生した成果について、現在までの承認・入金を集計します。</p>
 <form id="funnel-filter" aria-label="模擬成果集計の絞り込み">
-<label>成果種別<select name="kind"><option value="">すべて</option><option value="purchase">購入</option><option value="signup">申込み</option></select></label>
+<label>成果種別<select name="kind"><option value="">すべて</option><option value="purchase">購入</option><option value="signup">申込み</option><option value="deal">成約</option></select></label>
 <label>原稿言語<select name="lang"><option value="">すべて</option><option value="ja">日本語</option><option value="en">英語</option><option value="pt-BR">ブラジルポルトガル語</option></select></label>
 <label>発生日の開始（日本時間）<input type="date" name="from"></label>
 <label>発生日の終了（日本時間）<input type="date" name="to"></label>

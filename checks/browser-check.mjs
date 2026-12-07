@@ -54,8 +54,25 @@ try{
  await button('記録').click();
  await exact('発生 1件　承認 1件　入金 1件').waitFor();
  await p.reload();await exact('発生 1件　承認 1件　入金 1件').waitFor();
+ const opinion=p.locator('#dot-opinion');
+ await opinion.locator('[name=laneId]').selectOption('fee-pt-BR');
+ await opinion.locator('[name=reviewer]').fill('市場担当');
+ await opinion.locator('[name=note]').fill('成約を優先検証');
+ await button('人間の意見を記録').click();
+ await p.locator('#dot-lanes').getByText('市場担当｜成約を優先検証').waitFor();
+ await p.locator('#dots-dispatch [name=limit]').fill('1');
+ await button('模擬dotsに割り振る').click();
+ const dot=p.locator('article').filter({hasText:'fixture-dot-1'});
+ await dot.getByText('fixture-dot-1 / 取引手数料 / 人間の優先提案').waitFor();
+ await dot.getByRole('button',{name:'人間の承認待ちへ'}).click();
+ await dot.getByRole('textbox',{name:'確認者名'}).fill('市場担当');
+ await dot.getByRole('textbox',{name:'レビュー根拠'}).fill('架空成約');
+ await dot.getByRole('button',{name:'模擬承認',exact:true}).click();
+ await dot.getByText('模擬承認済み',{exact:false}).waitFor();
+ await p.locator('#approved').selectOption({index:2});
+ if(await p.locator('#outcome-kind').inputValue()!=='成約')throw Error('取引手数料の成果種別が不正');
  if(errors.length)throw Error(errors.join(','));
- console.log('Chromium UI: 地域・媒体判定 → 実案件の承認拒否 → pt-BR下書き → 模擬承認 → 発生/承認/入金 → 重複再送 → reload PASS');
+ console.log('Chromium UI: 地域・媒体判定 → 実案件の承認拒否 → pt-BR下書き → 模擬承認 → 発生/承認/入金 → 重複再送 → reload → 人間の意見 → dots配分 → 成約選択 PASS');
 }finally{
  if(browser)await browser.close();
  await new Promise(resolve=>s.close(resolve));

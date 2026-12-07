@@ -24,12 +24,13 @@ async function render(){
  const generation=++renderGeneration;
  const params=new URLSearchParams(Object.entries(values($('funnel-filter'))).filter(([,v])=>v));
  const query=params.size?'?'+params:'';
- const {state,funnel,reviewQueue}=await api('dashboard'+query);
+ const {state,funnel,reviewQueue,coordinator}=await api('dashboard'+query);
  if(generation!==renderGeneration)return;
  const candidate=$('candidate'),prev=candidate.value;
  const approved=$('approved'),prevDraft=approved.value;
  db=state;
  showFunnel(funnel);
+ showCoordinator(coordinator);
  $('reviewQueue').replaceChildren();
  $('reviewQueueEmpty').hidden=reviewQueue.length>0;
  for(const row of reviewQueue){
@@ -49,13 +50,15 @@ async function render(){
  $('candidates').replaceChildren();
  for(const c of db.candidates)tableRow($('candidates'),[c.name,c.region,c.kind,(c.excluded?'対象外':c.id==='demo'?'模擬':'実案件は未確認')+'｜'+c.note]);
  approved.replaceChildren(option('','選択してください'),...db.drafts.filter(d=>d.status==='模擬承認済み').map(d=>option(d.id,d.lang+' / '+d.id.slice(0,8))));
- if(prevDraft)approved.value=prevDraft;
+ if(prevDraft&&[...approved.options].some(o=>o.value===prevDraft))approved.value=prevDraft;
+ showOutcomeKinds();
  $('recordButton').disabled=approved.options.length===1;
  $('drafts').replaceChildren();
  if(!db.drafts.length)$('drafts').append(el('p','下書きはまだありません。'));
  for(const d of [...db.drafts].reverse()){
   const a=el('article');
   a.append(el('strong',[candidateName(d.candidateId),d.region,d.medium,d.lang,d.status].join(' / ')));
+  if(d.dot)a.append(el('p',[d.dot.worker,d.dot.model==='affiliate'?'紹介報酬':'取引手数料',d.dot.reason].join(' / ')));
   const area=el('textarea');area.value=d.body;area.setAttribute('aria-label','原稿本文');area.readOnly=d.status!=='下書き';
   a.append(area);
   if(d.status==='下書き'){
@@ -82,6 +85,37 @@ async function render(){
  }
  $('totals').textContent=stages.map(s=>s+' '+db.outcomes.filter(o=>o.events.some(e=>e.stage===s)).length+'件').join('　');
 }
+function showCoordinator(report){
+ const select=$('dot-opinion').elements.laneId, previous=select.value;
+ select.replaceChildren(...report.lanes.map(row=>option(row.id,row.label)));
+ if(previous)select.value=previous;
+ $('dot-lanes').replaceChildren();
+ for(const row of report.lanes){
+  const paid=Object.entries(row.paidMinor).map(([currency,amount])=>currency+' '+amount).join(' / ');
+  tableRow($('dot-lanes'),[row.label,row.reason,row.opinion?row.opinion.reviewer+'｜'+row.opinion.note:'—',
+   row.jobs,Object.values(row.counts).join(' / '),paid||'—']);
+ }
+}
+function showOutcomeKinds(){
+ const selected=$('outcome-kind'),previous=selected.value;
+ const draft=db?.drafts.find(d=>d.id===$('approved').value);
+ const kinds=draft?.dot?.model==='transaction-fee'?['成約']:['購入','申込み'];
+ selected.replaceChildren(...kinds.map(k=>option(k,k)));
+ if(kinds.includes(previous))selected.value=previous;
+}
+$('approved').addEventListener('change',showOutcomeKinds);
+bind($('dot-opinion'),async v=>{
+ await api('dots/opinion',v);await render();feedback('次の割り振りに人間の意見を反映します');
+});
+let roundId=crypto.randomUUID();
+bind($('dots-dispatch'),async(v,button)=>{
+ button.disabled=true;
+ try{
+  const result=await api('dots/dispatch',{roundId,limit:Number(v.limit)});
+  roundId=crypto.randomUUID();
+  await render();feedback(result.allocations.length+'件の模擬下書きを作成しました');
+ }finally{button.disabled=false;}
+});
 function showFunnel(report){
  const tbody=$('affiliateFunnel');tbody.replaceChildren();
  for(const kind of report.kinds){
@@ -137,9 +171,9 @@ $('batch-file').addEventListener('change',async event=>{
 $('batch-example').addEventListener('click',()=>{
  const draftId=$('approved').value;
  if(!draftId){feedback('模擬承認済みの原稿を選択してください',true);return;}
- const base={draftId,sourceId:'DUMMY-'+crypto.randomUUID().slice(0,8),kind:'購入'};
+ const base={draftId,sourceId:'DUMMY-'+crypto.randomUUID().slice(0,8),kind:$('outcome-kind').value};
  const example=[
-  {...base,stage:'発生',evidence:'mock-purchase'},
+  {...base,stage:'発生',evidence:'mock-origin'},
   {...base,stage:'承認',evidence:'mock-approval'},
   {...base,stage:'入金',evidence:'mock-credit',amountMinor:100,currency:'JPY'}
  ];

@@ -5,6 +5,7 @@ import {fileURLToPath} from 'node:url';
 import {createHmac,randomBytes,randomUUID,timingSafeEqual} from 'node:crypto';
 import {controls,summarize,newEvidence} from './evidence.mjs';
 import {makeWalletBridge} from './wallet-bridge.mjs';
+import {coordinatorView,laneById,outcomeKinds} from './dots-coordinator.mjs';
 import {buildReviewQueue} from './review-queue.mjs';
 import {summarizeAffiliateFunnel,exportAffiliateFunnelCsv,parseAffiliateFunnelFilter} from './affiliate-funnel.mjs';
 
@@ -51,6 +52,8 @@ export function makeServer(file=resolve(process.env.DATCORE_DB||'data/mvp.json')
   db={candidates:sample,drafts:[],outcomes:[]};
  }
  db.evidence??=[];
+ db.dotOpinions??=[];
+ db.dotRounds??=[];
  const wallet=makeWalletBridge({clock,fail,getState:()=>db,readBalance:options.readBalance});
  const now=()=>clock().toISOString();
  const batchKey=randomBytes(32);
@@ -80,7 +83,7 @@ export function makeServer(file=resolve(process.env.DATCORE_DB||'data/mvp.json')
    if(stages[found.events.length]!==b.stage) fail(409,'発生 → 承認 → 入金の順に記録してください');
    found.events.push({...event,at:now()});return {outcome:found,replayed:false};
   } else {
-   if(b.stage!=='発生'||!['購入','申込み'].includes(b.kind)) fail(409,'購入・申込みの発生を先に記録してください');
+   if(b.stage!=='発生'||!outcomeKinds(d).includes(b.kind)) fail(409,'この原稿の収益区分に対応する成果の発生を先に記録してください');
    const outcome={candidateId:d.candidateId,draftId:d.id,sourceId,kind:b.kind,events:[{...event,at:now()}]};
    next.outcomes.push(outcome);return {outcome,replayed:false};
   }
@@ -107,6 +110,7 @@ export function makeServer(file=resolve(process.env.DATCORE_DB||'data/mvp.json')
     return send(200,read('public/'+name),type);
    }
    if(req.method==='GET'&&path==='/api/state') return send(200,db);
+   if(req.method==='GET'&&path==='/api/dots') return send(200,coordinatorView(db));
    const funnelRoutes=['/api/dashboard','/api/affiliate/funnel','/api/affiliate/funnel.csv'];
    const stem=path.split('?',1)[0];
    if(req.method==='GET'&&funnelRoutes.includes(stem)){
@@ -118,12 +122,12 @@ export function makeServer(file=resolve(process.env.DATCORE_DB||'data/mvp.json')
     if(stem==='/api/dashboard'){
      const timestamp=clock();
      return send(200,{state:{candidates:state.candidates,drafts:state.drafts,outcomes:state.outcomes},
-      funnel:summarizeAffiliateFunnel(state,filter),reviewQueue:buildReviewQueue(state,(key,history)=>scope(state,key,timestamp,history))});
+      coordinator:coordinatorView(state),funnel:summarizeAffiliateFunnel(state,filter),reviewQueue:buildReviewQueue(state,(key,history)=>scope(state,key,timestamp,history))});
     }
     if(stem==='/api/affiliate/funnel.csv')return send(200,exportAffiliateFunnelCsv(state,filter),'text/csv',{'Content-Disposition':'attachment; filename="datcore-fixture-funnel.csv"'});
     return send(200,summarizeAffiliateFunnel(state,filter));
    }
-   const routes=['/api/check','/api/evidence','/api/candidates','/api/drafts','/api/submit','/api/review','/api/outcomes','/api/outcomes/preview','/api/outcomes/batch'];
+   const routes=['/api/dots/opinion','/api/dots/dispatch','/api/check','/api/evidence','/api/candidates','/api/drafts','/api/submit','/api/review','/api/outcomes','/api/outcomes/preview','/api/outcomes/batch'];
    const walletAction=typeof path==='string'&&path.startsWith('/api/wallet/')?path.slice('/api/wallet/'.length):null;
    if(req.method!=='POST'||!(routes.includes(path)||walletAction)) fail(404,'機能はありません');
    if(req.headers.origin&&req.headers.origin!=='http://'+req.headers.host) fail(403,'同一オリジンのみ');
@@ -136,7 +140,31 @@ export function makeServer(file=resolve(process.env.DATCORE_DB||'data/mvp.json')
    if(path==='/api/check') return send(200,scope(db,b,clock()));
    const next=structuredClone(db);
    let output;
-   if(path==='/api/evidence'){
+   if(path==='/api/dots/opinion'){
+    if(!laneById(b.laneId)||!['prefer','normal','hold'].includes(b.priority))fail(400,'仕事と優先方針を選んでください');
+    output={laneId:b.laneId,priority:b.priority,reviewer:field(b.reviewer,'提案者'),note:field(b.note,'判断理由',1000),at:now()};
+    next.dotOpinions.push(output);
+   } else if(path==='/api/dots/dispatch'){
+    const roundId=field(b.roundId,'実行ID',100);
+    if(!/^[A-Za-z0-9._-]+$/.test(roundId)||!Number.isInteger(b.limit)||b.limit<1||b.limit>3)fail(400,'実行IDと仕事数（1〜3）を確認してください');
+    const previous=next.dotRounds.find(r=>r.roundId===roundId);
+    if(previous){
+     if(previous.limit!==b.limit)fail(409,'同じ実行IDが異なる仕事数で使われています');
+     return send(200,{...previous,replayed:true});
+    }
+    const picked=coordinatorView(next).lanes.filter(l=>l.priority!=='hold').slice(0,b.limit);
+    if(!picked.length)fail(409,'すべての仕事が保留です');
+    const allocations=picked.map((lane,i)=>{
+     const key={candidateId:'demo',region:'ZZ-DEMO',medium:'web',lang:lane.lang};
+     if(!scope(next,key,clock()).confirmed)fail(409,'模擬条件が確認できません');
+     const dot={worker:'fixture-dot-'+(i+1),laneId:lane.id,model:lane.model,roundId,reason:lane.reason};
+     const draft={id:randomUUID(),...key,body:templates[lane.lang],status:'下書き',createdAt:now(),dot};
+     next.drafts.push(draft);
+     return {draftId:draft.id,...dot};
+    });
+    output={fixture:true,roundId,limit:b.limit,allocations};
+    next.dotRounds.push(output);
+   } else if(path==='/api/evidence'){
     const result=scope(next,b,clock());
     if(result.hardStatus) fail(409,'固定の模擬条件・対象外の組み合わせには根拠を登録できません');
     output=newEvidence(b,result.key,clock(),field,fail);
@@ -183,7 +211,7 @@ export function makeServer(file=resolve(process.env.DATCORE_DB||'data/mvp.json')
     const results=b.rows.map((row,i)=>{
      try{
       if(!row||typeof row!=='object'||Array.isArray(row)||Object.keys(row).some(k=>!batchFields.has(k)))fail(400,'模擬成果の項目を確認してください');
-      if(!['購入','申込み'].includes(row.kind))fail(400,'成果種別を確認してください');
+      if(!['購入','申込み','成約'].includes(row.kind))fail(400,'成果種別を確認してください');
       if(row.stage!=='入金'&&(row.amountMinor!==undefined||row.currency!==undefined))fail(400,'通貨・入金額は入金行だけに指定できます');
       const result=recordOutcome(next,row);
       return {row:i+1,stage:row.stage,replayed:result.replayed};
