@@ -1,6 +1,6 @@
 <!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>DATCORE Affiliate Lab</title><link rel="stylesheet" href="/style.css">
-<header><p class="eyebrow">DATCORE / INTERNAL TESTNET 0.47</p><h1>多言語アフィリエイト・テストネット</h1><p>世界の提携先を見つけ、現地の言葉で届ける。</p></header>
+<header><p class="eyebrow">DATCORE / INTERNAL TESTNET 0.70</p><h1>多言語アフィリエイト・テストネット</h1><p>世界の提携先を見つけ、現地の言葉で届ける。</p></header>
 <main>
 <p class="notice">内部用・模擬データ。外部公開・提携申請・送金機能なし。実在候補は条件未確認のため承認不可。</p>
 <section><h2>00　DATCOREとdotsの協業</h2>
@@ -48,4 +48,12 @@
 <p>承認・入金待ちの経過時間と、通貨別の模擬入金。換算・合算は行いません。</p>
 <button type="button" id="ops-refresh">運用集計を更新</button> <a href="/api/operations.csv" download>運用集計CSVを保存</a>
 <p id="ops-queue" aria-live="polite"></p><div class="scroll"><table><thead><tr><th>経路</th><th>発生</th><th>承認待ち<br>24h未満 / 7日未満 / 7日以上 / 不明</th><th>入金待ち<br>24h未満 / 7日未満 / 7日以上 / 不明</th><th>入金済み（金額は最小単位）</th></tr></thead><tbody id="ops-lanes"></tbody></table></div></section>
-<section><h2>08　DAT模擬執行</h2><p>模擬入金の照合、承認と署名、買い戻し・バーンの証跡を確認できます。</p><a href="/treasury">模擬資金管理を開く</a></section></main><output id="feedback" role="status" aria-live="polite" hidden></output><script src="/app.js" type="module"></script></html>
+<section><h2>08　模擬日次レポート（日本時間）</h2>
+<p>「発生日別の進捗」は選択した日に発生した成果の現在の進捗です。「当日の活動」は、その日に発生・承認・入金した件数を別々に数えます。</p>
+<form id="daily-filter">
+<label>開始日<input type="date" name="from"></label><label>終了日<input type="date" name="to"></label>
+<label>経路<select name="lane"><option value="all">すべて</option><option value="manual">手動</option><option value="affiliate-ja">紹介 / 日本語</option><option value="affiliate-en">紹介 / 英語</option><option value="fee-pt-BR">手数料 / ポルトガル語</option></select></label>
+<button>日次レポートを更新</button> <a id="daily-csv" href="/api/operations/daily.csv" download>日次CSVを保存</a></form>
+<p id="daily-notes" aria-live="polite"></p>
+<div class="scroll"><table><thead><tr><th>日本時間の日付</th><th>発生日別の進捗<br>発生 / 承認 / 入金</th><th>当日の活動<br>発生 / 承認 / 入金</th><th>当日の模擬入金（最小単位）</th></tr></thead><tbody id="daily-rows"></tbody></table></div></section>
+<section><h2>09　DAT模擬執行</h2><p>模擬入金の照合、承認と署名、買い戻し・バーンの証跡を確認できます。</p><a href="/treasury">模擬資金管理を開く</a> · <a href="/audit">模擬監査台帳を開く</a></section></main><output id="feedback" role="status" aria-live="polite" hidden></output><script src="/app.js" type="module"></script></html>

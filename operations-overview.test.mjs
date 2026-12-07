@@ -47,3 +47,27 @@ test('fixture worker releases adapter failures without sending the error text',a
  await assert.rejects(runDot(api,'alpha',()=>{throw Error('sensitive local error');}),/sensitive local error/);
  assert.deepEqual(sent,[['dots/claim',{workerId:'alpha'}],['dots/release',{jobId:'job',workerId:'alpha',token:'fixture'}]]);
 });
+
+test('lease heartbeats are bounded and do not revive an expired lease',async()=>{
+ const {renewDot}=await import('./dot-queue.mjs');
+ const data=make(), c=claimDot(data,lanes,{workerId:'a'},0,fail);
+ const lease={jobId:'job',workerId:'a',token:c.token};
+ assert.throws(()=>renewDot(data,{...lease,workerId:'b'},1,fail),{status:409});
+ assert.equal(renewDot(data,lease,1,fail).expiresAt,60_000);
+ assert.equal(renewDot(data,lease,2,fail).expiresAt,90_000);
+ assert.throws(()=>renewDot(data,lease,3,fail),{status:409});
+ assert.throws(()=>renewDot(data,lease,90_000,fail),{status:409});
+ assert.equal(claimDot(data,lanes,{workerId:'b'},90_000,fail).attempt,2);
+});
+test('bounded drain stops at an empty queue and refuses an excessive batch',async()=>{
+ const {drainDots}=await import('./public/fixture-dot.js');
+ let tasks=2, completed=0;
+ const api=async action=>{
+  if(action==='dots/claim')return tasks-- >0?{job:{id:'job-'+tasks},token:'fixture'}:{job:null};
+  return {draftId:'result-'+(++completed)};
+ };
+ const result=await drainDots(api,'a',4,()=> 'mock');
+ assert.equal(result.completed,2);
+ assert.equal(result.idle,true);
+ await assert.rejects(drainDots(api,'a',26),/1〜25/);
+});

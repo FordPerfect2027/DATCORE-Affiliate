@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ja">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DATCORE 模擬監査台帳</title>
+<link rel="stylesheet" href="/style.css"><script type="module" src="/audit.js"></script></head>
+<body><header><p class="eyebrow">DATCORE · ローカル模擬監査</p><h1>買い戻し・バーンの証跡台帳</h1>
+<a href="/">アフィリエイト</a> · <a href="/treasury">模擬資金管理</a></header><main>
+<p class="notice">模擬証跡だけを保存します。実取引の記録、個人情報、秘密鍵は載せないでください。サーバー再起動後もこの端末のローカル台帳に残ります。</p>
+<section><h2>証跡を検証・登録</h2>
+<p>模擬資金管理で書き出した2ファイルと、別経路で確認した照合値を用意してください。検証だけでは保存されません。</p>
+<form id="audit-import">
+<label>proof.json<input name="proof" type="file" accept=".json,application/json" required></label>
+<label>trust.json<input name="trust" type="file" accept=".json,application/json" required></label>
+<label>信頼ファイルのSHA-256<input name="trustSha256" required maxlength="64" pattern="[a-f0-9]{64}" spellcheck="false"></label>
+<button type="submit" value="verify">保存せず検証する</button>
+<label>検証した模擬証跡をこの端末に保存する<input name="confirm" type="checkbox"></label>
+<button id="audit-save" type="submit" value="save" disabled>検証済み証跡を登録</button>
+</form>
+<pre id="import-result" aria-live="polite"></pre></section>
+<section><h2>保存済み証跡</h2>
+<form id="audit-filter">
+<label>通貨<select name="currency"><option value="all">すべて</option><option>JPY</option><option>USD</option><option>CAD</option><option>GBP</option><option>BRL</option><option>AUD</option></select></label>
+<label>署名方式<select name="policy"><option value="all">すべて</option><option value="classical">Ed25519</option><option value="dual-required">Ed25519 + ML-DSA-65</option></select></label>
+<label>証跡の範囲<select name="type"><option value="all">すべて</option><option value="handoff">署名依頼も照合済み</option><option value="proof-only">執行証跡のみ（旧形式）</option></select></label>
+<button>絞り込み・更新</button><a id="audit-csv" href="/api/audit.csv" download>監査一覧CSVを保存</a></form>
+<p id="audit-inventory" aria-live="polite"></p>
+<div class="scroll"><table><thead><tr><th>計画</th><th>記録時刻（UTC）</th><th>通貨・予算</th><th>模擬バーン数量</th><th>署名方式</th><th>証跡の範囲</th></tr></thead><tbody id="audit-rows"></tbody></table></div>
+<button type="button" id="audit-first">最初のページ</button><button type="button" id="audit-next" disabled>次のページ</button>
+<h3>選択した証跡</h3><pre id="audit-detail"></pre>
+<button type="button" id="audit-proof-download" disabled>proof.jsonを再取得</button>
+<button type="button" id="audit-trust-download" disabled>trust.jsonを再取得</button>
+</section><output id="audit-feedback" aria-live="polite"></output></main></body></html>

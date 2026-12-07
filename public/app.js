@@ -150,6 +150,22 @@ async function refreshOperations(){
  $('ops-queue').textContent='返却された仕事 '+q.everReleased+'件 / 再試行 '+q.retried+'件 / 上限終了 '+q.exhausted+'件';
 }
 $('ops-refresh').onclick=()=>refreshOperations().catch(e=>feedback(e.message,true));
+let dailyGeneration=0;
+async function refreshDaily(){
+ const generation=++dailyGeneration;
+ const data=values($('daily-filter'));
+ const params=new URLSearchParams(Object.entries(data).filter(([,value])=>value));
+ const report=await api('operations/daily?'+params.toString());
+ if(generation!==dailyGeneration)return;
+ const table=$('daily-rows');table.replaceChildren();
+ for(const day of report.days){
+  const payments=Object.entries(day.payments).map(([currency,amount])=>currency+' '+amount.amountMinor+'（'+amount.count+'件）').join(' / ');
+  tableRow(table,[day.date,Object.values(day.cohort).join(' / '),Object.values(day.activity).join(' / '),payments||'—']);
+ }
+ $('daily-notes').textContent='不正な模擬行 '+report.ignoredInvalid+'件 / 重複 '+report.ignoredDuplicate+'件';
+ $('daily-csv').href='/api/operations/daily.csv?'+new URLSearchParams(report.query).toString();
+}
+bind($('daily-filter'),async()=>refreshDaily());
 function showFunnel(report){
  const tbody=$('affiliateFunnel');tbody.replaceChildren();
  for(const kind of report.kinds){
@@ -339,3 +355,5 @@ function formatSnapshot(snapshot){
 }
 render().catch(err=>feedback(err.message,true));
 refreshOperations().catch(err=>feedback(err.message,true));
+
+refreshDaily().catch(err=>feedback(err.message,true));

@@ -108,8 +108,33 @@ try{
   f.querySelector('button').click();
  })+')('+JSON.stringify(archive)+')');
  await waitFor('independent upload verification',"document.querySelector('#verify-result')?.textContent.includes('walletHandoffVerified')");
+ await cdp('Page.navigate',{url:root+'/audit'});
+ await waitFor('audit ready',"document.querySelector('#audit-inventory')?.textContent.includes('一致 0件')");
+ await evalInPage('('+String(data=>{
+  const form=document.querySelector('#audit-import');
+  for(const key of ['proof','trust']){
+   const transfer=new DataTransfer();
+   transfer.items.add(new File([data[key]],key+'.json',{type:'application/json'}));
+   form.elements[key].files=transfer.files;
+  }
+  form.elements.trustSha256.value=data.trustSha256;
+  form.querySelector('button[value=verify]').click();
+ })+')('+JSON.stringify(archive)+')');
+ await waitFor('audit read-only preview',"document.querySelector('#import-result')?.textContent.includes('walletHandoffVerified')");
+ await idle();
+ assert.equal(await evalInPage("document.querySelectorAll('#audit-rows tr').length"),0);
+ await evalInPage("(()=>{const input=document.querySelector('#audit-import input[name=confirm]');input.checked=true;input.dispatchEvent(new Event('input',{bubbles:true}));})()");
+ await click('#audit-save');
+ await waitFor('audit saved',"document.querySelector('#audit-feedback')?.textContent.includes('模擬証跡を保存しました')");
+ await cdp('Page.reload');
+ await waitFor('audit retained',"document.querySelectorAll('#audit-rows tr').length===1");
+ await click('#audit-rows button');
+ await waitFor('audit detail',"document.querySelector('#audit-detail')?.textContent.includes('mockDatUnitsBurned')");
+ await idle();
+ await cdp('Page.navigate',{url:root+'/'});
+ await waitFor('Tokyo daily report',"document.querySelectorAll('#daily-rows tr').length===7");
  assert.deepEqual(errors,[]);
- console.log('BROWSER PASS: settlement → approval → cancel/renew → Wallet signature → mock buyback/burn → proof export/verify');
+ console.log('BROWSER PASS: settlement → approval → cancel/renew → simulate → verify → audit save/reload → Tokyo daily report');
 }finally{
  if(ws)ws.close();
  if(browser&&browser.pid&&browser.exitCode===null){const exited=once(browser,'exit');browser.kill();await exited;}

@@ -4,11 +4,13 @@ import {dirname,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createHmac,randomBytes,randomUUID,timingSafeEqual} from 'node:crypto';
 import {controls,summarize,newEvidence} from './evidence.mjs';
+import {openTreasuryAuditStore,parseAuditFilters} from './treasury-audit-store.mjs';
 import {makeTreasuryWorkbench,treasuryActions} from './treasury-workbench.mjs';
+import {dailyOperations,dailyOperationsCsv,parseDailyQuery} from './operations-daily.mjs';
 import {operationsOverview,operationsCsv} from './operations-overview.mjs';
 import {makeWalletBridge} from './wallet-bridge.mjs';
 import {coordinatorView,laneById,outcomeKinds} from './dots-coordinator.mjs';
-import {queueView,enqueueDots,claimDot,completeDot,releaseDot} from './dot-queue.mjs';
+import {queueView,enqueueDots,claimDot,completeDot,releaseDot,renewDot} from './dot-queue.mjs';
 import {draftFixture} from './public/fixture-dot.js';
 import {buildReviewQueue} from './review-queue.mjs';
 import {summarizeAffiliateFunnel,exportAffiliateFunnelCsv,parseAffiliateFunnelFilter} from './affiliate-funnel.mjs';
@@ -43,7 +45,7 @@ function scope(state,b,clock=new Date(),scopeEvidence=state.evidence||[]) {
 }
 const stages=['発生','承認','入金'];
 const batchFields=new Set(['draftId','sourceId','kind','stage','evidence','amountMinor','currency']);
-const site = {'/treasury':['treasury.html','text/html'],'/treasury.js':['treasury.js','text/javascript'],'/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],'/batch-csv.js':['batch-csv.js','text/javascript'],'/fixture-dot.js':['fixture-dot.js','text/javascript'],'/style.css':['style.css','text/css']};
+const site = {'/audit':['audit.html','text/html'],'/audit.js':['audit.js','text/javascript'],'/treasury':['treasury.html','text/html'],'/treasury.js':['treasury.js','text/javascript'],'/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],'/batch-csv.js':['batch-csv.js','text/javascript'],'/fixture-dot.js':['fixture-dot.js','text/javascript'],'/style.css':['style.css','text/css']};
 export function makeServer(file=resolve(process.env.DATCORE_DB||'data/mvp.json'),clock=()=>new Date(),options={}) {
  let db;
  try{db=JSON.parse(readFileSync(file,'utf8'));}catch(e){
@@ -55,6 +57,7 @@ export function makeServer(file=resolve(process.env.DATCORE_DB||'data/mvp.json')
  db.dotRounds??=[];
  db.dotJobs??=[];
  const wallet=makeWalletBridge({clock,fail,getState:()=>db,readBalance:options.readBalance});
+ const audit=openTreasuryAuditStore(file+'.audit',clock);
  const treasury=makeTreasuryWorkbench(()=>db,clock);
  const now=()=>clock().toISOString();
  const batchKey=randomBytes(32);
@@ -121,6 +124,20 @@ export function makeServer(file=resolve(process.env.DATCORE_DB||'data/mvp.json')
    if(req.method==='GET'&&path==='/api/dots') return send(200,coordinatorView(db));
    const funnelRoutes=['/api/dashboard','/api/affiliate/funnel','/api/affiliate/funnel.csv'];
    const stem=path.split('?',1)[0];
+   if(req.method==='GET'&&['/api/operations/daily','/api/operations/daily.csv'].includes(stem)){
+    const search=path.slice(stem.length+1);
+    if(search.length>160)fail(400,'日次レポートの絞り込みが長すぎます');
+    const timestamp=clock(), report=dailyOperations(db,timestamp,parseDailyQuery(search,timestamp));
+    if(stem.endsWith('.csv'))return send(200,dailyOperationsCsv(report),'text/csv',{'Content-Disposition':'attachment; filename="datcore-fixture-daily.csv"'});
+    return send(200,report);
+   }
+   if(req.method==='GET'&&['/api/audit','/api/audit.csv'].includes(stem)){
+    const query=path.slice(stem.length+1);
+    if(query.length>256)fail(400,'監査一覧の絞り込みが長すぎます');
+    const filters=parseAuditFilters(query);
+    if(stem==='/api/audit.csv')return send(200,audit.csv(filters),'text/csv',{'Content-Disposition':'attachment; filename="datcore-fixture-audit.csv"'});
+    return send(200,audit.list(filters));
+   }
    if(req.method==='GET'&&funnelRoutes.includes(stem)){
     const query=path.slice(stem.length+1);
     if(query.length>200)fail(400,'集計の絞り込みが長すぎます');
@@ -136,32 +153,38 @@ export function makeServer(file=resolve(process.env.DATCORE_DB||'data/mvp.json')
     if(stem==='/api/affiliate/funnel.csv')return send(200,exportAffiliateFunnelCsv(state,filter),'text/csv',{'Content-Disposition':'attachment; filename="datcore-fixture-funnel.csv"'});
     return send(200,summarizeAffiliateFunnel(state,filter));
    }
-   const routes=['/api/dots/opinion','/api/dots/dispatch','/api/dots/enqueue','/api/dots/claim','/api/dots/complete','/api/dots/release','/api/check','/api/evidence','/api/candidates','/api/drafts','/api/submit','/api/review','/api/outcomes','/api/outcomes/preview','/api/outcomes/batch'];
+   const routes=['/api/dots/opinion','/api/dots/dispatch','/api/dots/enqueue','/api/dots/claim','/api/dots/complete','/api/dots/release','/api/dots/renew','/api/check','/api/evidence','/api/candidates','/api/drafts','/api/submit','/api/review','/api/outcomes','/api/outcomes/preview','/api/outcomes/batch'];
    const treasuryAction=typeof path==='string'&&path.startsWith('/api/treasury/')?path.slice('/api/treasury/'.length):null;
    const treasuryRoute=treasuryActions.includes(treasuryAction);
    if(req.method==='GET'&&treasuryAction==='status')return send(200,treasury.route('status'));
    const walletAction=typeof path==='string'&&path.startsWith('/api/wallet/')?path.slice('/api/wallet/'.length):null;
-   if(req.method!=='POST'||!(routes.includes(path)||walletAction||treasuryRoute)) fail(404,'機能はありません');
+   const auditRoute=['/api/audit/register','/api/audit/inspect','/api/audit/archive'].includes(path);
+   if(req.method!=='POST'||!(routes.includes(path)||walletAction||treasuryRoute||auditRoute)) fail(404,'機能はありません');
    if(req.headers.origin&&req.headers.origin!=='http://'+req.headers.host) fail(403,'同一オリジンのみ');
    if(req.headers['content-type']!=='application/json') fail(415,'JSONのみ');
-   const maxBytes=treasuryAction==='verify'?192*1024:treasuryRoute?48*1024:16000;
+   const maxBytes=(treasuryAction==='verify'||path==='/api/audit/register')?192*1024:treasuryRoute?48*1024:16000;
    let bytes=0;const chunks=[];
    for await(const buf of req){bytes+=buf.length;if(bytes>maxBytes)fail(413,'入力が大きすぎます');chunks.push(buf);}
    let raw;try{raw=new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks));}catch{fail(400,'UTF-8のJSONが必要です');}
    let b;try{b=JSON.parse(raw);}catch{fail(400,'JSONが不正です');}
    if(!b||typeof b!=='object'||Array.isArray(b)) fail(400,'入力形式を確認してください');
+   if(auditRoute){
+    const output=path==='/api/audit/register'?audit.register(b):path==='/api/audit/inspect'?audit.get(b.planHash):audit.archive(b.planHash);
+    return send(200,output);
+   }
    if(treasuryRoute)return send(200,treasury.route(treasuryAction,b));
    if(walletAction)return send(200,await wallet(walletAction,b));
    if(path==='/api/check') return send(200,scope(db,b,clock()));
    const next=structuredClone(db);
    let output;
-   if(['/api/dots/enqueue','/api/dots/claim','/api/dots/complete','/api/dots/release'].includes(path)){
+   if(['/api/dots/enqueue','/api/dots/claim','/api/dots/complete','/api/dots/release','/api/dots/renew'].includes(path)){
     const at=clock();
     const verify=key=>{if(!scope(next,key,at).confirmed)fail(409,'模擬条件が確認できません');};
     if(path==='/api/dots/enqueue')output=enqueueDots(next,coordinatorView(next).lanes,b,at.getTime(),verify,fail);
     if(path==='/api/dots/claim')output=claimDot(next,coordinatorView(next).lanes,b,at.getTime(),fail);
     if(path==='/api/dots/complete')output=completeDot(next,b,at.getTime(),verify,fail);
     if(path==='/api/dots/release')output=releaseDot(next,b,at.getTime(),fail);
+    if(path==='/api/dots/renew')output=renewDot(next,b,at.getTime(),fail);
     if(output.replayed||output.job===null)return send(200,output);
    } else if(path==='/api/dots/opinion'){
     if(!laneById(b.laneId)||!['prefer','normal','hold'].includes(b.priority))fail(400,'仕事と優先方針を選んでください');

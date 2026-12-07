@@ -12,10 +12,22 @@ export async function runDot(api,workerId,adapter=draftFixture){
  if(!claim.job)return {job:null};
  const binding={jobId:claim.job.id,workerId,token:claim.token};
  let body;
- try{body=await adapter(claim.job);}
+ try{body=await adapter(claim.job,Object.freeze({renew:()=>api('dots/renew',binding)}));}
  catch(error){
   try{await api('dots/release',binding);}catch{/* If release cannot reach the server, the lease still expires. */}
   throw error;
  }
  return api('dots/complete',{...binding,body});
+}
+
+export async function drainDots(api,workerId,max,adapter){
+ if(!Number.isInteger(max)||max<1||max>25)throw Error('模擬ワーカーの実行上限は1〜25件です');
+ const items=[];
+ let idle=false;
+ while(items.length<max){
+  const result=await runDot(api,workerId,adapter);
+  if(!result.job&&!result.draftId){idle=true;break;}
+  items.push(result);
+ }
+ return {fixture:true,completed:items.length,idle,limit:max,items};
 }
