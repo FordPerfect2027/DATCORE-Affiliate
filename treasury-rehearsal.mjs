@@ -1,4 +1,4 @@
-import {createHash,randomUUID,sign,verify} from 'node:crypto';
+import {createPublicKey,createHash,randomUUID,sign,verify} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import {settledFixtureOutcomes} from './dat-treasury-fixture.mjs';
 
@@ -12,6 +12,11 @@ const required=policy=>Object.hasOwn(policies,policy)?policies[policy]:null;
 const signBytes=(approval,algorithm)=>Buffer.from(domain+algorithm+'\0'+JSON.stringify(approval),'utf8');
 const defaultWallet='FIXTURE-WALLET';
 const executionBytes=(buyback,burn)=>Buffer.from(domain+'SIMULATOR PROOF\0'+JSON.stringify([buyback,burn]),'utf8');
+function verifyAttestation(value,buyback,burn,key){
+ if(typeof value!=='string'||value.length!==86||key?.type!=='public'||key.asymmetricKeyType!=='ed25519')return false;
+ const raw=Buffer.from(value,'base64url');
+ return raw.length===64&&raw.toString('base64url')===value&&verify(null,executionBytes(buyback,burn),key,raw);
+}
 
 export function signTreasuryApproval(approval,signing){
  const algorithms=required(approval?.policy);
@@ -45,9 +50,11 @@ function evidence(plan,approval,signatures){
  return {buyback,burn};
 }
 
-export function makeTreasuryRehearsal(state,{policy='classical',trusted,simulatorKey,clock=()=>new Date()}={}){
+export function makeTreasuryRehearsal(state,{policy='classical',trusted,simulatorKey,simulatorTrusted,restoreAttestation,planIdFactory=randomUUID,clock=()=>new Date()}={}){
  assert(required(policy)&&trusted,'FIXTURE_TRUST_REQUIRED');
- assert(simulatorKey?.type==='private'&&simulatorKey.asymmetricKeyType==='ed25519','SIMULATOR_KEY_REQUIRED');
+ const canSign=simulatorKey?.type==='private'&&simulatorKey.asymmetricKeyType==='ed25519';
+ const simulatorPublic=simulatorTrusted??(canSign?createPublicKey(simulatorKey):null);
+ assert(simulatorPublic?.type==='public'&&simulatorPublic.asymmetricKeyType==='ed25519','SIMULATOR_TRUST_REQUIRED');
  const keys={...trusted}, settled=settledFixtureOutcomes(state), reserved=new Set(), plans=new Map(), statementIds=new Set();
  const now=()=>clock().toISOString();
  function entry(planId){
@@ -67,7 +74,9 @@ export function makeTreasuryRehearsal(state,{policy='classical',trusted,simulato
   }
   const budget=gross*BigInt(allocationBps)/10_000n;
   assert(budget>0n,'ZERO_FIXTURE_BUDGET');
-  const plan={fixture:true,schema:'datcore-treasury-plan-v1',planId:randomUUID(),token:'DAT',statementId,currency,allocationBps,
+  const planId=planIdFactory();
+  assert(id(planId)&&!plans.has(planId),'UNIQUE_PLAN_ID_REQUIRED');
+  const plan={fixture:true,schema:'datcore-treasury-plan-v1',planId,token:'DAT',statementId,currency,allocationBps,
    grossMinor:gross.toString(),budgetMinor:budget.toString(),settlementHash:digest([...seen].sort().map(k=>settled.get(k)))};
   for(const k of seen)reserved.add(k);
   statementIds.add(statementId);
@@ -95,8 +104,13 @@ export function makeTreasuryRehearsal(state,{policy='classical',trusted,simulato
   const e=entry(planId);
   assert(e.stage==='bought-back','VERIFIED_BUYBACK_REQUIRED');
   assert(isDeepStrictEqual(e.buyback,buybackReceipt),'BUYBACK_RECEIPT_MISMATCH');
-  e.burn=evidence(e.plan,e.approval,e.signatures).burn;
-  e.attestation=sign(null,executionBytes(e.buyback,e.burn),simulatorKey).toString('base64url');
+  const burnReceipt=evidence(e.plan,e.approval,e.signatures).burn;
+  const restored=restoreAttestation?.();
+  assert(restored!==undefined||canSign,'SIMULATOR_KEY_REQUIRED');
+  const attestation=restored??sign(null,executionBytes(e.buyback,burnReceipt),simulatorKey).toString('base64url');
+  assert(verifyAttestation(attestation,e.buyback,burnReceipt,simulatorPublic),'INVALID_SIMULATOR_ATTESTATION');
+  e.burn=burnReceipt;
+  e.attestation=attestation;
   e.stage='burned';
   return structuredClone(e.burn);
  }
@@ -106,7 +120,10 @@ export function makeTreasuryRehearsal(state,{policy='classical',trusted,simulato
   const {stage,...proof}=e;
   return structuredClone(proof);
  }
- return {reconcile,approve,buyback,burn,proof};
+ function inspect(planId){
+  return structuredClone(entry(planId));
+ }
+ return {reconcile,approve,buyback,burn,proof,inspect};
 }
 export const treasuryPlanHash=digest;
 
@@ -117,9 +134,7 @@ export function verifyTreasuryProof(proof,{policy,expectedPlanHash,trusted,simul
    policy!==approval.policy||approval.wallet!==defaultWallet||approval.schema!=='datcore-treasury-approval-v1'||approval.fixture!==true||
    approval.planId!==plan.planId||approval.planHash!==expectedPlanHash||!validSignatures(approval,signatures,trusted))return false;
   const expected=evidence(plan,approval,signatures);
-  if(!isDeepStrictEqual(expected.buyback,buyback)||!isDeepStrictEqual(expected.burn,burn)||
-   typeof attestation!=='string'||attestation.length!==86||simulatorTrusted?.type!=='public'||simulatorTrusted.asymmetricKeyType!=='ed25519')return false;
-  const raw=Buffer.from(attestation,'base64url');
-  return raw.length===64&&raw.toString('base64url')===attestation&&verify(null,executionBytes(buyback,burn),simulatorTrusted,raw);
+  return isDeepStrictEqual(expected.buyback,buyback)&&isDeepStrictEqual(expected.burn,burn)&&
+   verifyAttestation(attestation,buyback,burn,simulatorTrusted);
  }catch{return false;}
 }
