@@ -39,7 +39,7 @@ export function openTreasuryJournal(file,state,{policy='classical',trusted,simul
  }
  function recover(events){
   let event;
-  const lifecycle=new Map();
+  const lifecycle=new Map(), acceptedHandoffs=new Map();
   const run=makeTreasuryRehearsal(fixtureState,{policy,trusted:keys,simulatorKey,simulatorTrusted:publicSimulator,
    planIdFactory:()=>event.planId,clock:()=>new Date(event.at),restoreAttestation:()=>event.attestation});
   function walletEntry(planId){
@@ -85,7 +85,9 @@ export function openTreasuryJournal(file,state,{policy='classical',trusted,simul
      const {request,status}=walletEntry(event.planId);
      check(!status?.revoked,'WALLET_HANDOFF_REVOKED');
      const signatures=verifyWalletHandoffResponse(request,event.response,{trusted:keys,clock:()=>new Date(event.at)});
-     return run.buyback(event.planId,signatures);
+     const receipt=run.buyback(event.planId,signatures);
+     acceptedHandoffs.set(event.planId,{request,response:structuredClone(event.response),acceptedAt:event.at});
+     return receipt;
     }
     case 'burn':return run.burn(event.planId,event.receipt);
     default:throw Error('UNKNOWN_JOURNAL_EVENT');
@@ -95,7 +97,7 @@ export function openTreasuryJournal(file,state,{policy='classical',trusted,simul
    if(prior?.action==='burn')check(typeof prior.attestation==='string','MISSING_STORED_ATTESTATION');
    apply(prior);
   }
-  return {run,apply,walletEntry};
+  return {run,apply,walletEntry,acceptedHandoffs};
  }
  function save(events){
   const tmp=target+'.'+randomUUID()+'.tmp';
@@ -141,6 +143,12 @@ export function openTreasuryJournal(file,state,{policy='classical',trusted,simul
   acceptWalletResponse:(planId,response)=>transaction({action:'wallet-buyback',planId,at:clock().toISOString(),response:structuredClone(response)}),
   burn:(planId,receipt)=>transaction({action:'burn',planId,receipt:structuredClone(receipt)}),
   inspect:planId=>recover(load()).run.inspect(planId),
-  proof:planId=>recover(load()).run.proof(planId)
+  proof:planId=>recover(load()).run.proof(planId),
+  proofWithHandoff:planId=>{
+   const {run,acceptedHandoffs}=recover(load());
+   const proof=run.proof(planId), handoff=acceptedHandoffs.get(planId);
+   check(handoff,'RECORDED_WALLET_HANDOFF_REQUIRED');
+   return {proof,handoff:structuredClone(handoff)};
+  }
  };
 }

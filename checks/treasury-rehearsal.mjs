@@ -51,9 +51,10 @@ try{
   buyback=open().acceptWalletResponse(plan.planId,exchange('wallet-response',response));
  }else buyback=open().buyback(plan.planId,signTreasuryApproval(approval,signing));
  open(true).burn(plan.planId,buyback);
- const proof=open().proof(plan.planId);
+ const handoffProof=handoff?open().proofWithHandoff(plan.planId):null;
+ const proof=handoffProof?.proof??open().proof(plan.planId);
  if(!verifyTreasuryProof(proof,{...config,expectedPlanHash}))throw Error('FIXTURE_PROOF_NOT_VERIFIED');
- const archive=exportDirectory?exportTreasuryProof(exportDirectory,proof,{...config,expectedPlanHash}):null;
+ const archive=exportDirectory?exportTreasuryProof(exportDirectory,proof,{...config,expectedPlanHash,handoff:handoffProof?.handoff}):null;
  console.log(JSON.stringify({
   mode:'offline-fixture-only',policy,journalReopened:!!directory,walletHandoff:handoff,handoffRenewed:renew,statementId:plan.statementId,currency:plan.currency,grossMinor:plan.grossMinor,budgetMinor:plan.budgetMinor,
   stages:['settlement-matched','fixture-approval-recorded','fixture-wallet-signature-verified','mock-buyback','mock-burn','proof-verified'],
