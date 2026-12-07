@@ -4,6 +4,8 @@ import {join,resolve} from 'node:path';
 import {verifyTreasuryArchiveBytes} from './treasury-proof-archive.mjs';
 
 const schema='datcore-local-treasury-audit-v1', cap=200, limitBytes=192*1024;
+export const auditSnapshotMaxBytes=4*1024*1024;
+const snapshotSchema='datcore-local-audit-snapshot-v1';
 const hex=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
 const sha=value=>createHash('sha256').update(value).digest('hex');
 const check=(ok,status,message)=>{if(!ok)throw Object.assign(Error(message),{status});};
@@ -139,5 +141,39 @@ export function openTreasuryAuditStore(directory,clock=()=>new Date()){
   const rows=filtered.map(r=>[r.planHash,r.recordedAt,r.currency,r.policy,r.spentMinor,r.mockDatUnitsBurned,r.walletHandoffVerified]);
   return '\uFEFF'+[header,...rows].map(row=>row.map(value=>'"'+String(value).replaceAll('"','""')+'"').join(',')).join('\r\n')+'\r\n';
  }
- return {register,list,get,archive,csv};
+ function snapshot(){
+  return exclusive(()=>{
+   const ids=filenames().sort();
+   check(ids.length<=cap,409,'ローカル監査台帳の上限を超えています');
+   const entries=ids.map(planHash=>{
+    const {recordedAt,proof,trust,trustSha256}=load(planHash);
+    return {planHash,recordedAt,proof,trust,trustSha256};
+   });
+   const text=JSON.stringify({schema:snapshotSchema,fixture:true,onChain:false,createdAt:clock().toISOString(),entries})+'\n';
+   check(Buffer.byteLength(text,'utf8')<=auditSnapshotMaxBytes,413,'スナップショットの上限を超えました');
+   return {...offline(),snapshot:text,snapshotSha256:sha(text),count:entries.length};
+  });
+ }
+ return {register,list,get,archive,csv,snapshot};
+}
+
+
+const exact=(obj,fields)=>obj&&typeof obj==='object'&&!Array.isArray(obj)&&Object.keys(obj).length===fields.length&&fields.every(key=>Object.hasOwn(obj,key));
+export function readTreasuryAuditSnapshot(text,expectedSha256){
+ check(typeof text==='string'&&Buffer.byteLength(text,'utf8')<=auditSnapshotMaxBytes,413,'バックアップは4 MiB以下で指定してください');
+ check(hex(expectedSha256),400,'別経路で確認したバックアップのSHA-256が必要です');
+ check(sha(text)===expectedSha256,400,'バックアップの照合値と一致しません');
+ let snapshot;
+ try{snapshot=JSON.parse(text);}catch{check(false,400,'バックアップのJSONが不正です');}
+ check(exact(snapshot,['schema','fixture','onChain','createdAt','entries'])&&snapshot.schema===snapshotSchema&&
+  snapshot.fixture===true&&snapshot.onChain===false&&validStamp(snapshot.createdAt)&&Array.isArray(snapshot.entries)&&snapshot.entries.length<=cap,400,'模擬バックアップの形式が不正です');
+ let previous='';
+ const entries=snapshot.entries.map(entry=>{
+  check(exact(entry,['planHash','recordedAt','proof','trust','trustSha256'])&&hex(entry.planHash)&&entry.planHash>previous&&validStamp(entry.recordedAt),400,'バックアップの行が不正、並び順違反、または重複しています');
+  previous=entry.planHash;
+  const verified=verify(entry);
+  check(verified.result.planHash===entry.planHash,400,'バックアップの計画ハッシュが不一致です');
+  return {...entry,proofSha256:verified.proofSha256,result:verified.result};
+ });
+ return {...offline(),snapshotSha256:expectedSha256,createdAt:snapshot.createdAt,entries};
 }

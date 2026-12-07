@@ -1,6 +1,6 @@
 {
   "name": "datcore-affiliate-testnet",
-  "version": "0.70.0",
+  "version": "0.90.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -17,6 +17,7 @@
     "history:archive": "node checks/history-archive.mjs",
     "test:operations": "node checks/operations-scale.mjs",
     "test:treasury:browser": "node checks/treasury-browser.mjs",
+    "test:recovery": "node checks/recovery-drill.mjs",
     "verify:local": "node checks/verify-local.mjs"
   }
 }

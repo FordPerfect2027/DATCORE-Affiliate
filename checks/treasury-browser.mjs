@@ -131,10 +131,36 @@ try{
  await click('#audit-rows button');
  await waitFor('audit detail',"document.querySelector('#audit-detail')?.textContent.includes('mockDatUnitsBurned')");
  await idle();
+ const backup=await (await fetch(root+'/api/audit/snapshot')).json();
+ await cdp('Page.navigate',{url:root+'/recovery'});
+ await waitFor('recovery ready',"document.readyState==='complete'&&document.querySelector('#recovery-form')!==null");
+ await evalInPage('('+String(data=>{
+  const f=document.querySelector('#recovery-form'),transfer=new DataTransfer();
+  transfer.items.add(new File([data.snapshot],'snapshot.json',{type:'application/json'}));
+  f.elements.snapshot.files=transfer.files;
+  f.elements.snapshotSha256.value=data.snapshotSha256;
+  f.querySelector('button[value=preview]').click();
+ })+')('+JSON.stringify(backup)+')');
+ await waitFor('backup preflight',"document.querySelector('#recovery-result')?.textContent.includes('previewExpiresAt')");
+ await idle();
+ await evalInPage("(()=>{const i=document.querySelector('#recovery-form input[name=confirm]');i.checked=true;i.dispatchEvent(new Event('input',{bubbles:true}));})()");
+ await click('#recovery-apply');
+ await waitFor('isolated restore',"document.querySelector('#recovery-feedback')?.textContent.includes('全記録を再検証')");
+ await click('#recovery-inspect button');
+ await waitFor('reopened replica',"document.querySelector('#recovery-inspect-result')?.textContent.includes('verified')");
+ await idle();
+ await evalInPage('('+String(planHash=>{
+  const form=document.querySelector('#receipt-form');
+  form.elements.planHash.value=planHash;
+  form.elements.variant.value='block-mismatch';
+  form.querySelector('button').click();
+ })+')('+JSON.stringify(JSON.parse(archive.proof).proof.approval.planHash)+')');
+ await waitFor('simulated mismatch',"document.querySelector('#receipt-result')?.textContent.includes('block-mismatch')");
+ await idle();
  await cdp('Page.navigate',{url:root+'/'});
  await waitFor('Tokyo daily report',"document.querySelectorAll('#daily-rows tr').length===7");
  assert.deepEqual(errors,[]);
- console.log('BROWSER PASS: settlement → approval → cancel/renew → simulate → verify → audit save/reload → Tokyo daily report');
+ console.log('BROWSER PASS: settlement → approval → cancel/renew → simulate → verify → audit → isolated recovery → mock receipt mismatch → Tokyo daily report');
 }finally{
  if(ws)ws.close();
  if(browser&&browser.pid&&browser.exitCode===null){const exited=once(browser,'exit');browser.kill();await exited;}

@@ -5,3 +5,5 @@ label[hidden]{display:none}
 pre,#export-hash{white-space:pre-wrap;overflow-wrap:anywhere}#workbench-feedback{display:block;padding:.7rem;border:1px solid #456;min-height:1.5em}#workbench-feedback[data-error=true]{color:#ffd2ce}
 @media(max-width:640px){dl{grid-template-columns:1fr}#workflow-form button{width:100%}}
 #audit-feedback{display:block;padding:.7rem;border:1px solid #456;min-height:1.5em}#audit-feedback[data-error=true]{color:#ffd2ce}
+
+#recovery-feedback{display:block;padding:.7rem;border:1px solid #456;min-height:1.5em}#recovery-feedback[data-error=true]{color:#ffd2ce}

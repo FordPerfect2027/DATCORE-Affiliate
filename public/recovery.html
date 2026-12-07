@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ja">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DATCORE 模擬復元とレシート照合</title><link rel="stylesheet" href="/style.css"><script type="module" src="/recovery.js"></script></head>
+<body><header><p class="eyebrow">DATCORE · オフライン検証</p><h1>模擬監査台帳の復元とレシート照合</h1>
+<a href="/audit">模擬監査台帳へ戻る</a></header><main>
+<p class="notice">実取引・Wallet・チェーンには接続しません。復元は隔離フォルダへの検証演習で、現行の監査台帳には上書きしません。</p>
+<section><h2>1. 監査台帳をバックアップ</h2>
+<p>バックアップには検証用の公開資料だけが入ります。ファイルのSHA-256は別経路で保管してください。</p>
+<button type="button" id="snapshot-export">模擬バックアップJSONを保存</button>
+<pre id="snapshot-result" aria-live="polite"></pre>
+</section>
+<section><h2>2. バックアップを隔離フォルダに復元</h2>
+<form id="recovery-form">
+<label>バックアップJSON<input name="snapshot" type="file" accept=".json,application/json" required></label>
+<label>別経路で保管したSHA-256<input name="snapshotSha256" required maxlength="64" pattern="[a-f0-9]{64}" spellcheck="false"></label>
+<button type="submit" value="preview">模擬復元を事前に確認</button>
+<label>現行台帳に触れず隔離復元を実行する<input type="checkbox" name="confirm"></label>
+<button type="submit" value="restore" id="recovery-apply" disabled>隔離復元を実行</button>
+</form>
+<pre id="recovery-result" aria-live="polite"></pre>
+<form id="recovery-inspect">
+<label>復元ID<input name="recoveryId" required maxlength="64" pattern="[a-f0-9]{64}" spellcheck="false"></label><button>隔離復元を再検証</button>
+</form>
+<pre id="recovery-inspect-result" aria-live="polite"></pre></section>
+<section><h2>3. 模擬レシートの照合</h2>
+<p>現在の監査台帳にある計画から架空のレシートを生成し、買い戻し・バーンの順序、金額、確認数を比較します。</p>
+<form id="receipt-form">
+<label>監査台帳の計画ハッシュ<input name="planHash" required maxlength="64" pattern="[a-f0-9]{64}" spellcheck="false"></label>
+<label>ケース<select name="variant"><option value="confirmed">確認済み</option><option value="pending">確認数不足</option>
+<option value="buyback-failed">買い戻し失敗</option><option value="burn-failed">バーン失敗</option><option value="block-mismatch">ブロック不一致</option>
+<option value="wrong-amount">数量不一致</option><option value="wrong-chain">模擬チェーン不一致</option></select></label>
+<label>必要な模擬確認数<input name="minimumConfirmations" type="number" required min="1" max="20" value="3"></label>
+<button>模擬レシートを照合</button></form>
+<pre id="receipt-result" aria-live="polite"></pre></section>
+<output id="recovery-feedback" aria-live="polite"></output></main></body></html>

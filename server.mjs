@@ -4,6 +4,9 @@ import {dirname,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createHmac,randomBytes,randomUUID,timingSafeEqual} from 'node:crypto';
 import {controls,summarize,newEvidence} from './evidence.mjs';
+import {openTreasuryRecovery} from './treasury-recovery.mjs';
+import {buildFixtureReceipts,verifyFixtureReceiptPair} from './fixture-chain-receipts.mjs';
+import {verifyTreasuryArchiveBytes} from './treasury-proof-archive.mjs';
 import {openTreasuryAuditStore,parseAuditFilters} from './treasury-audit-store.mjs';
 import {makeTreasuryWorkbench,treasuryActions} from './treasury-workbench.mjs';
 import {dailyOperations,dailyOperationsCsv,parseDailyQuery} from './operations-daily.mjs';
@@ -45,7 +48,7 @@ function scope(state,b,clock=new Date(),scopeEvidence=state.evidence||[]) {
 }
 const stages=['発生','承認','入金'];
 const batchFields=new Set(['draftId','sourceId','kind','stage','evidence','amountMinor','currency']);
-const site = {'/audit':['audit.html','text/html'],'/audit.js':['audit.js','text/javascript'],'/treasury':['treasury.html','text/html'],'/treasury.js':['treasury.js','text/javascript'],'/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],'/batch-csv.js':['batch-csv.js','text/javascript'],'/fixture-dot.js':['fixture-dot.js','text/javascript'],'/style.css':['style.css','text/css']};
+const site = {'/recovery':['recovery.html','text/html'],'/recovery.js':['recovery.js','text/javascript'],'/audit':['audit.html','text/html'],'/audit.js':['audit.js','text/javascript'],'/treasury':['treasury.html','text/html'],'/treasury.js':['treasury.js','text/javascript'],'/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],'/batch-csv.js':['batch-csv.js','text/javascript'],'/fixture-dot.js':['fixture-dot.js','text/javascript'],'/style.css':['style.css','text/css']};
 export function makeServer(file=resolve(process.env.DATCORE_DB||'data/mvp.json'),clock=()=>new Date(),options={}) {
  let db;
  try{db=JSON.parse(readFileSync(file,'utf8'));}catch(e){
@@ -58,6 +61,7 @@ export function makeServer(file=resolve(process.env.DATCORE_DB||'data/mvp.json')
  db.dotJobs??=[];
  const wallet=makeWalletBridge({clock,fail,getState:()=>db,readBalance:options.readBalance});
  const audit=openTreasuryAuditStore(file+'.audit',clock);
+ const recovery=openTreasuryRecovery(file+'.recovery',clock);
  const treasury=makeTreasuryWorkbench(()=>db,clock);
  const now=()=>clock().toISOString();
  const batchKey=randomBytes(32);
@@ -117,6 +121,7 @@ export function makeServer(file=resolve(process.env.DATCORE_DB||'data/mvp.json')
     const {dotJobs,...rest}=db;
     return send(200,rest);
    }
+   if(req.method==='GET'&&path==='/api/audit/snapshot')return send(200,audit.snapshot());
    if(req.method==='GET'&&path==='/api/dots/queue')return send(200,queueView(db,coordinatorView(db).lanes,clock().getTime()));
    if(req.method==='GET'&&path==='/api/operations')return send(200,operationsOverview(db,clock()));
    if(req.method==='GET'&&path==='/api/operations.csv')return send(200,operationsCsv(operationsOverview(db,clock())),
@@ -159,15 +164,26 @@ export function makeServer(file=resolve(process.env.DATCORE_DB||'data/mvp.json')
    if(req.method==='GET'&&treasuryAction==='status')return send(200,treasury.route('status'));
    const walletAction=typeof path==='string'&&path.startsWith('/api/wallet/')?path.slice('/api/wallet/'.length):null;
    const auditRoute=['/api/audit/register','/api/audit/inspect','/api/audit/archive'].includes(path);
-   if(req.method!=='POST'||!(routes.includes(path)||walletAction||treasuryRoute||auditRoute)) fail(404,'機能はありません');
+   const recoveryRoute=['/api/recovery/preview','/api/recovery/restore','/api/recovery/inspect','/api/recovery/receipt'].includes(path);
+   if(req.method!=='POST'||!(routes.includes(path)||walletAction||treasuryRoute||auditRoute||recoveryRoute)) fail(404,'機能はありません');
    if(req.headers.origin&&req.headers.origin!=='http://'+req.headers.host) fail(403,'同一オリジンのみ');
    if(req.headers['content-type']!=='application/json') fail(415,'JSONのみ');
-   const maxBytes=(treasuryAction==='verify'||path==='/api/audit/register')?192*1024:treasuryRoute?48*1024:16000;
+   const snapshotInput=path==='/api/recovery/preview'||path==='/api/recovery/restore';
+   const maxBytes=snapshotInput?9*1024*1024:(treasuryAction==='verify'||path==='/api/audit/register')?192*1024:treasuryRoute?48*1024:16000;
    let bytes=0;const chunks=[];
    for await(const buf of req){bytes+=buf.length;if(bytes>maxBytes)fail(413,'入力が大きすぎます');chunks.push(buf);}
    let raw;try{raw=new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks));}catch{fail(400,'UTF-8のJSONが必要です');}
    let b;try{b=JSON.parse(raw);}catch{fail(400,'JSONが不正です');}
    if(!b||typeof b!=='object'||Array.isArray(b)) fail(400,'入力形式を確認してください');
+   if(recoveryRoute){
+    if(path==='/api/recovery/preview')return send(200,recovery.preview(b));
+    if(path==='/api/recovery/restore')return send(200,recovery.restore(b));
+    if(path==='/api/recovery/inspect')return send(200,recovery.inspect(b.recoveryId));
+    const archive=audit.archive(b.planHash);
+    const verified=verifyTreasuryArchiveBytes(Buffer.from(archive.trust),Buffer.from(archive.proof),archive.trustSha256);
+    const receipts=b.receipts??buildFixtureReceipts(verified,b.variant);
+    return send(200,{result:verifyFixtureReceiptPair(verified,receipts,b.minimumConfirmations),receipts});
+   }
    if(auditRoute){
     const output=path==='/api/audit/register'?audit.register(b):path==='/api/audit/inspect'?audit.get(b.planHash):audit.archive(b.planHash);
     return send(200,output);
