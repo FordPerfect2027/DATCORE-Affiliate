@@ -133,3 +133,48 @@ test('dual handoff validates both transport signatures before a simulated buybac
  const res=open().acceptWalletResponse(plan.planId,response);
  assert.equal(res.fixture,true);
 });
+
+test('a reviewer can cancel and replace a request without allowing the previous signatures',t=>{
+ const {open,file,wallet}=setup(t);
+ const plan=open().reconcile(statement);
+ approve(open,plan);
+ const original=open().walletRequest(plan.planId);
+ const sign=req=>signWalletHandoff(req,{expectedRequestId:req.requestId,signing:wallet.signing});
+ const signedOriginal=sign(original);
+ const meta={requestId:original.requestId,reviewer:'Test reviewer',reason:'Replace the previous request'};
+ const before=readFileSync(file,'utf8');
+ assert.throws(()=>open().renewWalletRequest(plan.planId,meta),/WALLET_HANDOFF_STILL_CURRENT/);
+ assert.throws(()=>open().cancelWalletRequest(plan.planId,{...meta,reason:''}),/WALLET_HANDOFF_REVIEW_REQUIRED/);
+ assert.equal(readFileSync(file,'utf8'),before);
+ open().cancelWalletRequest(plan.planId,meta);
+ assert.throws(()=>open().walletRequest(plan.planId),/WALLET_HANDOFF_REVOKED/);
+ assert.throws(()=>open().acceptWalletResponse(plan.planId,signedOriginal),/WALLET_HANDOFF_REVOKED/);
+ assert.throws(()=>open().buyback(plan.planId,signedOriginal.approvalSignatures),/WALLET_HANDOFF_REQUIRED/);
+ const replacement=open().renewWalletRequest(plan.planId,meta);
+ assert.equal(replacement.issuance.generation,2);
+ assert.equal(replacement.issuance.priorRequestId,original.requestId);
+ assert.notEqual(replacement.requestId,original.requestId);
+ assert.deepEqual(open().walletRequest(plan.planId),replacement);
+ assert.throws(()=>open().cancelWalletRequest(plan.planId,meta),/WALLET_HANDOFF_REQUEST_MISMATCH/);
+ assert.throws(()=>open().acceptWalletResponse(plan.planId,signedOriginal),/WALLET_HANDOFF_RESPONSE_MISMATCH/);
+ open().acceptWalletResponse(plan.planId,sign(replacement));
+ assert.throws(()=>open().renewWalletRequest(plan.planId,{...meta,requestId:replacement.requestId}),/APPROVAL_AND_UNUSED_PLAN_REQUIRED/);
+});
+
+test('expired handoffs can be renewed only by an explicit recorded reviewer decision',t=>{
+ const {open,wallet}=setup(t);
+ let now=Date.UTC(2026,11,8);
+ const clock=()=>new Date(now), entry=()=>open(false,clock);
+ const plan=entry().reconcile(statement);
+ entry().approve(plan.planId,{reviewer:'Test reviewer',note:'Matched mock statement',planHash:treasuryPlanHash(plan)});
+ const old=entry().walletRequest(plan.planId);
+ const sign=req=>signWalletHandoff(req,{expectedRequestId:req.requestId,signing:wallet.signing,clock});
+ const oldResponse=sign(old);
+ now+=15*60*1000;
+ assert.throws(()=>entry().acceptWalletResponse(plan.planId,oldResponse),/WALLET_HANDOFF_NOT_CURRENT/);
+ const current=entry().renewWalletRequest(plan.planId,{requestId:old.requestId,reviewer:'Second reviewer',reason:'Expired before offline signing'});
+ assert.equal(Date.parse(current.expiresAt),now+15*60*1000);
+ assert.equal(current.issuance.reviewer,'Second reviewer');
+ assert.throws(()=>entry().acceptWalletResponse(plan.planId,oldResponse),/WALLET_HANDOFF_RESPONSE_MISMATCH/);
+ assert.equal(entry().acceptWalletResponse(plan.planId,sign(current)).fixture,true);
+});

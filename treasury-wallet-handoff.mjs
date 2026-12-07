@@ -10,19 +10,29 @@ const algorithms=policy=>Object.hasOwn(policies,policy)?policies[policy]:null;
 const maxAge=15*60*1000;
 const check=(ok,code)=>{if(!ok)throw Error(code);};
 
-export function makeWalletHandoff({plan,approval}){
+export function makeWalletHandoff({plan,approval,issuance}){
  const approvedAt=Date.parse(approval?.approvedAt);
  check(plan?.fixture===true&&plan.schema==='datcore-treasury-plan-v1'&&plan.token==='DAT'&&
   approval?.fixture===true&&approval.schema==='datcore-treasury-approval-v1'&&approval.wallet==='FIXTURE-WALLET'&&
   approval.planId===plan.planId&&approval.planHash===treasuryPlanHash(plan)&&
   algorithms(approval.policy)&&Number.isFinite(approvedAt),'WALLET_HANDOFF_APPROVAL_REQUIRED');
- const payload={schema,fixture:true,action:'authorize-mock-dat-buyback',broadcast:false,expiresAt:new Date(approvedAt+maxAge).toISOString(),
+ let issuedAt=approvedAt;
+ if(issuance!==undefined){
+  check(issuance&&Reflect.ownKeys(issuance).length===5&&Number.isSafeInteger(issuance.generation)&&issuance.generation>=2&&
+   typeof issuance.priorRequestId==='string'&&/^[a-f0-9]{64}$/.test(issuance.priorRequestId)&&
+   typeof issuance.reviewer==='string'&&issuance.reviewer.trim()&&issuance.reviewer.length<=140&&
+   typeof issuance.reason==='string'&&issuance.reason.trim()&&issuance.reason.length<=600,'WALLET_HANDOFF_ISSUANCE_INVALID');
+  issuedAt=Date.parse(issuance.issuedAt);
+  check(Number.isFinite(issuedAt)&&new Date(issuedAt).toISOString()===issuance.issuedAt&&issuedAt>=approvedAt,'WALLET_HANDOFF_ISSUANCE_INVALID');
+ }
+ const payload={schema,fixture:true,action:'authorize-mock-dat-buyback',broadcast:false,expiresAt:new Date(issuedAt+maxAge).toISOString(),
+  ...(issuance?{issuance:structuredClone(issuance)}:{}),
   plan:structuredClone(plan),approval:structuredClone(approval)};
  return {...payload,requestId:treasuryPlanHash(payload)};
 }
 function checkTime(request,clock){
  const current=clock().getTime();
- check(Number.isFinite(current)&&current>=Date.parse(request.approval.approvedAt)&&current<Date.parse(request.expiresAt),'WALLET_HANDOFF_NOT_CURRENT');
+ check(Number.isFinite(current)&&current>=Date.parse(request.issuance?.issuedAt??request.approval.approvedAt)&&current<Date.parse(request.expiresAt),'WALLET_HANDOFF_NOT_CURRENT');
 }
 const payloadBytes=(request,approvalSignatures,algorithm)=>Buffer.from(domain+algorithm+'\0'+JSON.stringify([request,approvalSignatures]),'utf8');
 const normalizedSignatures=(rows,names)=>{

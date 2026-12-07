@@ -39,18 +39,51 @@ export function openTreasuryJournal(file,state,{policy='classical',trusted,simul
  }
  function recover(events){
   let event;
+  const lifecycle=new Map();
   const run=makeTreasuryRehearsal(fixtureState,{policy,trusted:keys,simulatorKey,simulatorTrusted:publicSimulator,
    planIdFactory:()=>event.planId,clock:()=>new Date(event.at),restoreAttestation:()=>event.attestation});
+  function walletEntry(planId){
+   const entry=run.inspect(planId);
+   check(entry.stage==='approved','APPROVAL_AND_UNUSED_PLAN_REQUIRED');
+   const status=lifecycle.get(planId);
+   const request=makeWalletHandoff({...entry,issuance:status?.issuance});
+   return {request,status};
+  }
+  function changeWalletRequest(event){
+   const {request,status}=walletEntry(event.planId);
+   const at=Date.parse(event.at);
+   const start=Date.parse(request.issuance?.issuedAt??request.approval.approvedAt);
+   const end=Date.parse(request.expiresAt);
+   check(Number.isFinite(at)&&at>=start,'WALLET_HANDOFF_NOT_CURRENT');
+   check(event.requestId===request.requestId,'WALLET_HANDOFF_REQUEST_MISMATCH');
+   check(typeof event.reviewer==='string'&&event.reviewer.trim()&&event.reviewer.length<=140&&
+    typeof event.reason==='string'&&event.reason.trim()&&event.reason.length<=600,'WALLET_HANDOFF_REVIEW_REQUIRED');
+   if(event.action==='wallet-cancel'){
+    check(!status?.revoked&&at<end,'WALLET_HANDOFF_NOT_CURRENT');
+    const revoked={at:event.at,reviewer:event.reviewer,reason:event.reason};
+    lifecycle.set(event.planId,{issuance:status?.issuance,revoked});
+    return {requestId:request.requestId,revoked};
+   }
+   check(status?.revoked?at>=Date.parse(status.revoked.at):at>=end,'WALLET_HANDOFF_STILL_CURRENT');
+   const issuance={generation:(status?.issuance?.generation??1)+1,priorRequestId:request.requestId,issuedAt:event.at,
+    reviewer:event.reviewer,reason:event.reason};
+   const replacement=makeWalletHandoff({...run.inspect(event.planId),issuance});
+   lifecycle.set(event.planId,{issuance});
+   return replacement;
+  }
   function apply(next){
    event=next;
    switch(event?.action){
     case 'reconcile':return run.reconcile(event.statement);
     case 'approve':return run.approve(event.planId,event.approval);
-    case 'buyback':return run.buyback(event.planId,event.signatures);
+    case 'buyback':
+     check(!lifecycle.has(event.planId),'WALLET_HANDOFF_REQUIRED');
+     return run.buyback(event.planId,event.signatures);
+    case 'wallet-cancel':
+    case 'wallet-renew':return changeWalletRequest(event);
     case 'wallet-buyback':{
-     const entry=run.inspect(event.planId);
-     check(entry.stage==='approved','APPROVAL_AND_UNUSED_PLAN_REQUIRED');
-     const request=makeWalletHandoff(entry);
+     const {request,status}=walletEntry(event.planId);
+     check(!status?.revoked,'WALLET_HANDOFF_REVOKED');
      const signatures=verifyWalletHandoffResponse(request,event.response,{trusted:keys,clock:()=>new Date(event.at)});
      return run.buyback(event.planId,signatures);
     }
@@ -62,7 +95,7 @@ export function openTreasuryJournal(file,state,{policy='classical',trusted,simul
    if(prior?.action==='burn')check(typeof prior.attestation==='string','MISSING_STORED_ATTESTATION');
    apply(prior);
   }
-  return {run,apply};
+  return {run,apply,walletEntry};
  }
  function save(events){
   const tmp=target+'.'+randomUUID()+'.tmp';
@@ -99,10 +132,12 @@ export function openTreasuryJournal(file,state,{policy='classical',trusted,simul
   approve:(planId,{reviewer,note,planHash})=>transaction({action:'approve',planId,at:clock().toISOString(),approval:{reviewer,note,planHash}}),
   buyback:(planId,signatures)=>transaction({action:'buyback',planId,signatures:structuredClone(signatures)}),
   walletRequest:planId=>{
-   const entry=recover(load()).run.inspect(planId);
-   check(entry.stage==='approved','APPROVAL_AND_UNUSED_PLAN_REQUIRED');
-   return makeWalletHandoff(entry);
+   const {request,status}=recover(load()).walletEntry(planId);
+   check(!status?.revoked,'WALLET_HANDOFF_REVOKED');
+   return request;
   },
+  cancelWalletRequest:(planId,{requestId,reviewer,reason})=>transaction({action:'wallet-cancel',planId,requestId,reviewer,reason,at:clock().toISOString()}),
+  renewWalletRequest:(planId,{requestId,reviewer,reason})=>transaction({action:'wallet-renew',planId,requestId,reviewer,reason,at:clock().toISOString()}),
   acceptWalletResponse:(planId,response)=>transaction({action:'wallet-buyback',planId,at:clock().toISOString(),response:structuredClone(response)}),
   burn:(planId,receipt)=>transaction({action:'burn',planId,receipt:structuredClone(receipt)}),
   inspect:planId=>recover(load()).run.inspect(planId),

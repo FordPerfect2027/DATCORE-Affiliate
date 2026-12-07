@@ -7,7 +7,7 @@ import {createEphemeralFixtureKeys} from '../fixture-receipt.mjs';
 import {makeTreasuryRehearsal,treasuryPlanHash,signTreasuryApproval,verifyTreasuryProof} from '../treasury-rehearsal.mjs';
 
 const flags=process.argv.slice(2);
-if(flags.some(x=>!['--dual','--journal','--handoff'].includes(x))||new Set(flags).size!==flags.length)throw Error('Usage: node checks/treasury-rehearsal.mjs [--dual] [--journal] [--handoff]');
+if(flags.some(x=>!['--dual','--journal','--handoff','--renew'].includes(x))||new Set(flags).size!==flags.length)throw Error('Usage: node checks/treasury-rehearsal.mjs [--dual] [--journal] [--handoff] [--renew]');
 const policy=flags.includes('--dual')?'dual-required':'classical';
 const {trusted,signing}=createEphemeralFixtureKeys(policy);
 const simulator=createEphemeralFixtureKeys('classical');
@@ -19,7 +19,8 @@ const ledger={
 };
 const statement={statementId:'MOCK-STATEMENT-A',currency:'USD',rows:[{sourceId:'MOCK-PAY-001',amountMinor:2000}],allocationBps:1250};
 const config={policy,trusted,simulatorTrusted:simulator.trusted.ed25519};
-const handoff=flags.includes('--handoff');
+const renew=flags.includes('--renew');
+const handoff=flags.includes('--handoff')||renew;
 const directory=flags.includes('--journal')||handoff?mkdtempSync(join(tmpdir(),'datcore-journal-demo-')):null;
 try{
  const memory=directory?null:makeTreasuryRehearsal(ledger,{...config,simulatorKey:simulator.signing.ed25519});
@@ -30,7 +31,12 @@ try{
  const approval=open().approve(plan.planId,{reviewer:'Demo reviewer (fixture)',note:'Simulated human approval for the linked settlement plan',planHash:expectedPlanHash});
  let buyback;
  if(handoff){
-  const request=open().walletRequest(plan.planId);
+  let request=open().walletRequest(plan.planId);
+  if(renew){
+   const decision={requestId:request.requestId,reviewer:'Demo reviewer (fixture)',reason:'Replace the offline request'};
+   open().cancelWalletRequest(plan.planId,decision);
+   request=open().renewWalletRequest(plan.planId,decision);
+  }
   const exchange=(name,value)=>{
    const path=join(directory,name+'.json');
    writeFileSync(path,JSON.stringify(value),{flag:'wx',mode:0o600});
@@ -43,7 +49,7 @@ try{
  const proof=open().proof(plan.planId);
  if(!verifyTreasuryProof(proof,{...config,expectedPlanHash}))throw Error('FIXTURE_PROOF_NOT_VERIFIED');
  console.log(JSON.stringify({
-  mode:'offline-fixture-only',policy,journalReopened:!!directory,walletHandoff:handoff,statementId:plan.statementId,currency:plan.currency,grossMinor:plan.grossMinor,budgetMinor:plan.budgetMinor,
+  mode:'offline-fixture-only',policy,journalReopened:!!directory,walletHandoff:handoff,handoffRenewed:renew,statementId:plan.statementId,currency:plan.currency,grossMinor:plan.grossMinor,budgetMinor:plan.budgetMinor,
   stages:['settlement-matched','fixture-approval-recorded','fixture-wallet-signature-verified','mock-buyback','mock-burn','proof-verified'],
   mockDatUnitsBought:proof.buyback.receivedDatUnits,mockDatUnitsBurned:proof.burn.burnedDatUnits,
   onChain:false
