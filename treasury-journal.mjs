@@ -2,6 +2,7 @@ import {createPublicKey,randomUUID} from 'node:crypto';
 import {closeSync,fsyncSync,mkdirSync,openSync,readFileSync,renameSync,statSync,unlinkSync,writeFileSync} from 'node:fs';
 import {dirname,resolve} from 'node:path';
 import {makeTreasuryRehearsal,treasuryPlanHash} from './treasury-rehearsal.mjs';
+import {makeWalletHandoff,verifyWalletHandoffResponse} from './treasury-wallet-handoff.mjs';
 import {settledFixtureOutcomes} from './dat-treasury-fixture.mjs';
 
 const schema='datcore-fixture-treasury-journal-v1';
@@ -46,6 +47,13 @@ export function openTreasuryJournal(file,state,{policy='classical',trusted,simul
     case 'reconcile':return run.reconcile(event.statement);
     case 'approve':return run.approve(event.planId,event.approval);
     case 'buyback':return run.buyback(event.planId,event.signatures);
+    case 'wallet-buyback':{
+     const entry=run.inspect(event.planId);
+     check(entry.stage==='approved','APPROVAL_AND_UNUSED_PLAN_REQUIRED');
+     const request=makeWalletHandoff(entry);
+     const signatures=verifyWalletHandoffResponse(request,event.response,{trusted:keys,clock:()=>new Date(event.at)});
+     return run.buyback(event.planId,signatures);
+    }
     case 'burn':return run.burn(event.planId,event.receipt);
     default:throw Error('UNKNOWN_JOURNAL_EVENT');
    }
@@ -90,6 +98,12 @@ export function openTreasuryJournal(file,state,{policy='classical',trusted,simul
    statement:{statementId,currency,allocationBps,rows:Array.isArray(rows)?rows.map(r=>({sourceId:r?.sourceId,amountMinor:r?.amountMinor})):null}}),
   approve:(planId,{reviewer,note,planHash})=>transaction({action:'approve',planId,at:clock().toISOString(),approval:{reviewer,note,planHash}}),
   buyback:(planId,signatures)=>transaction({action:'buyback',planId,signatures:structuredClone(signatures)}),
+  walletRequest:planId=>{
+   const entry=recover(load()).run.inspect(planId);
+   check(entry.stage==='approved','APPROVAL_AND_UNUSED_PLAN_REQUIRED');
+   return makeWalletHandoff(entry);
+  },
+  acceptWalletResponse:(planId,response)=>transaction({action:'wallet-buyback',planId,at:clock().toISOString(),response:structuredClone(response)}),
   burn:(planId,receipt)=>transaction({action:'burn',planId,receipt:structuredClone(receipt)}),
   inspect:planId=>recover(load()).run.inspect(planId),
   proof:planId=>recover(load()).run.proof(planId)

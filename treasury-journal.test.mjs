@@ -7,6 +7,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createEphemeralFixtureKeys} from './fixture-receipt.mjs';
 import {signTreasuryApproval,treasuryPlanHash,verifyTreasuryProof} from './treasury-rehearsal.mjs';
+import {signWalletHandoff} from './treasury-wallet-handoff.mjs';
 import {openTreasuryJournal} from './treasury-journal.mjs';
 
 const state={drafts:[{id:'draft',candidateId:'demo',region:'ZZ-DEMO',medium:'web',status:'模擬承認済み'}],
@@ -20,7 +21,7 @@ function setup(t){
  const wallet=createEphemeralFixtureKeys('classical');
  const executor=createEphemeralFixtureKeys('classical');
  const options={trusted:wallet.trusted,simulatorTrusted:executor.trusted.ed25519};
- const open=(withExecutor=false)=>openTreasuryJournal(file,state,{...options,...(withExecutor?{simulatorKey:executor.signing.ed25519}:{})});
+ const open=(withExecutor=false,clock)=>openTreasuryJournal(file,state,{...options,clock,...(withExecutor?{simulatorKey:executor.signing.ed25519}:{})});
  return {open,file,options,wallet};
 }
 const approve=(open,plan)=>open().approve(plan.planId,{reviewer:'Test reviewer',note:'Matched mock statement',planHash:treasuryPlanHash(plan)});
@@ -32,7 +33,8 @@ test('treasury resumes in a new process, reads proof without the executor privat
  const pub=key=>key.export({type:'spki',format:'der'}).toString('base64url');
  const child=`
  import {createPublicKey} from 'node:crypto';
- import {openTreasuryJournal} from ${JSON.stringify(new URL('./treasury-journal.mjs',import.meta.url).href)};
+ import {signWalletHandoff} from './treasury-wallet-handoff.mjs';
+import {openTreasuryJournal} from ${JSON.stringify(new URL('./treasury-journal.mjs',import.meta.url).href)};
  const [file,fixture,wallet,executor,plan,sigs]=process.argv.slice(1);
  const key=s=>createPublicKey({key:Buffer.from(s,'base64url'),format:'der',type:'spki'});
  try{
@@ -76,4 +78,58 @@ test('journal rejects corrupted records and changed trust without changing the s
  assert.throws(()=>open().inspect(plan.planId),/JOURNAL_CHECKSUM_MISMATCH/);
  assert.throws(()=>approve(open,plan),/JOURNAL_CHECKSUM_MISMATCH/);
  assert.equal(readFileSync(file,'utf8'),corrupted);
+});
+
+test('offline Wallet exchange is bound to the journal plan, expires on import, and cannot be replayed',t=>{
+ const {open,file,wallet,options}=setup(t);
+ let now=Date.UTC(2026,11,8);
+ const clock=()=>new Date(now);
+ const entry=()=>open(false,clock);
+ const plan=entry().reconcile(statement);
+ assert.throws(()=>entry().walletRequest(plan.planId),/APPROVAL_AND_UNUSED_PLAN_REQUIRED/);
+ entry().approve(plan.planId,{reviewer:'Test reviewer',note:'Wallet handoff',planHash:treasuryPlanHash(plan)});
+ const request=JSON.parse(JSON.stringify(entry().walletRequest(plan.planId)));
+ const cfg={expectedRequestId:request.requestId,signing:wallet.signing,clock};
+ assert.throws(()=>signWalletHandoff({...request,broadcast:true},cfg),/WALLET_HANDOFF_REQUEST_MISMATCH/);
+ assert.throws(()=>signWalletHandoff(request,{...cfg,expectedRequestId:'different'}),/WALLET_HANDOFF_REQUEST_MISMATCH/);
+ assert.equal(request.broadcast,false);
+ const response=JSON.parse(JSON.stringify(signWalletHandoff(request,cfg)));
+ const other=openTreasuryJournal(file+'.other',state,{...options,clock});
+ const otherPlan=other.reconcile(statement);
+ other.approve(otherPlan.planId,{reviewer:'Test reviewer',note:'Wallet handoff',planHash:treasuryPlanHash(otherPlan)});
+ const otherRequest=other.walletRequest(otherPlan.planId);
+ const otherResponse=signWalletHandoff(otherRequest,{...cfg,expectedRequestId:otherRequest.requestId});
+ const original=readFileSync(file,'utf8');
+ assert.throws(()=>entry().acceptWalletResponse(plan.planId,otherResponse),/WALLET_HANDOFF_RESPONSE_MISMATCH/);
+ assert.throws(()=>entry().acceptWalletResponse(plan.planId,{...response,requestId:'different'}),/WALLET_HANDOFF_RESPONSE_MISMATCH/);
+ const attacker=createEphemeralFixtureKeys('classical');
+ const forged=signWalletHandoff(request,{...cfg,signing:attacker.signing});
+ assert.throws(()=>entry().acceptWalletResponse(plan.planId,forged),/WALLET_HANDOFF_SIGNATURE_INVALID/);
+ now+=15*60*1000;
+ assert.throws(()=>signWalletHandoff(request,cfg),/WALLET_HANDOFF_NOT_CURRENT/);
+ assert.throws(()=>entry().acceptWalletResponse(plan.planId,response),/WALLET_HANDOFF_NOT_CURRENT/);
+ assert.equal(readFileSync(file,'utf8'),original);
+ now--;
+ const result=entry().acceptWalletResponse(plan.planId,response);
+ assert.throws(()=>entry().acceptWalletResponse(plan.planId,response),/APPROVAL_AND_UNUSED_PLAN_REQUIRED/);
+ now+=60_000;
+ open(true,clock).burn(plan.planId,result);
+ const proof=entry().proof(plan.planId);
+ assert.equal(verifyTreasuryProof(proof,{...options,policy:'classical',expectedPlanHash:treasuryPlanHash(plan)}),true);
+});
+
+test('dual handoff validates both transport signatures before a simulated buyback',t=>{
+ let wallet;
+ try{wallet=createEphemeralFixtureKeys('dual-required');}
+ catch(e){if(/key type|unsupported|not supported/i.test(e.message)){t.skip('ML-DSA-65 unavailable');return;}throw e;}
+ const {file,options}=setup(t);
+ const open=()=>openTreasuryJournal(file,state,{...options,policy:'dual-required',trusted:wallet.trusted});
+ const plan=open().reconcile(statement);
+ approve(open,plan);
+ const req=open().walletRequest(plan.planId);
+ const response=signWalletHandoff(req,{expectedRequestId:req.requestId,signing:wallet.signing});
+ assert.throws(()=>open().acceptWalletResponse(plan.planId,{...response,handoffSignatures:response.handoffSignatures.slice(0,1)}),
+  /WALLET_HANDOFF_SIGNATURES_REQUIRED/);
+ const res=open().acceptWalletResponse(plan.planId,response);
+ assert.equal(res.fixture,true);
 });
