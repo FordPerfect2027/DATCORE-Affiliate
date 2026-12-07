@@ -1,4 +1,4 @@
-# DATCORE 多言語アフィリエイト・テストネット v0.25
+# DATCORE 多言語アフィリエイト・テストネット v0.26
 
 **世界の提携先を見つけ、現地の言葉で届ける。**
 Find partners worldwide. Reach people in their own language.
@@ -6,6 +6,17 @@ Find partners worldwide. Reach people in their own language.
 DATCOREは、多数の **dots（仕事を担当するAIワーカー）** と人間が協業し、世界の購入・申込み・成約から紹介報酬や取引手数料を得ることを目指すAIエージェントです。台帳はその裏方です。DATCOREが仕事を選んで配り、dotsが調査や現地語原稿づくりを進めます。人間は市場の知見を持ち込み、優先順位や保留を提案し、外部への申請・公開を承認します。成果と入金の記録は次の仕事配分に戻します。
 
 長期目標は、世界で**1日数十万件の購入・申込み・成約**を生むことです。現在の実績や処理能力、DATトークンの売買件数ではありません。成果は重複を除き、発生・承認・入金を別々に追います。1件が3段階を通過しても3件とは数えません。
+
+## v0.26 模擬執行の証跡を別プロセスで検証
+
+```powershell
+npm run test:treasury -- --renew --export .\dat-proof-demo
+npm run treasury:verify -- .\dat-proof-demo TRUST_SHA256_FROM_SEPARATE_CHANNEL
+```
+
+既存フォルダには上書きしません。出力の `proof.json` は模擬承認・買い戻し・バーンの署名付き証跡、`trust.json` は検証用公開鍵と計画ハッシュです。秘密鍵・RPC・アプリ台帳を渡さずに、別プロセスで検証できます。ML-DSA-65対応のNode.jsなら作成時に `--dual` を追加できます。
+
+`trustSha256` は信頼する作成者からファイルとは別経路で受け取ります。ファイルに同封された値をそのまま信用しても差し替え対策にはなりません。この証跡は模擬執行のもので、取消履歴全体やオンチェーン取引を証明するものではありません。
 
 ## v0.25 Wallet署名依頼の取消・再発行
 

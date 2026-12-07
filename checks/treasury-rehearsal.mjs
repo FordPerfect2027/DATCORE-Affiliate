@@ -1,3 +1,4 @@
+import {exportTreasuryProof} from '../treasury-proof-archive.mjs';
 import {mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -6,8 +7,12 @@ import {openTreasuryJournal} from '../treasury-journal.mjs';
 import {createEphemeralFixtureKeys} from '../fixture-receipt.mjs';
 import {makeTreasuryRehearsal,treasuryPlanHash,signTreasuryApproval,verifyTreasuryProof} from '../treasury-rehearsal.mjs';
 
-const flags=process.argv.slice(2);
-if(flags.some(x=>!['--dual','--journal','--handoff','--renew'].includes(x))||new Set(flags).size!==flags.length)throw Error('Usage: node checks/treasury-rehearsal.mjs [--dual] [--journal] [--handoff] [--renew]');
+const args=process.argv.slice(2);
+const exportIndex=args.indexOf('--export');
+const exportDirectory=exportIndex<0?null:args[exportIndex+1];
+if(exportIndex>=0&&(!exportDirectory||exportDirectory.startsWith('--')))throw Error('ARCHIVE_DIRECTORY_REQUIRED');
+const flags=args.filter((_,i)=>exportIndex<0||(i!==exportIndex&&i!==exportIndex+1));
+if(flags.some(x=>!['--dual','--journal','--handoff','--renew'].includes(x))||new Set(flags).size!==flags.length)throw Error('Usage: node checks/treasury-rehearsal.mjs [--dual] [--journal] [--handoff] [--renew] [--export <directory>]');
 const policy=flags.includes('--dual')?'dual-required':'classical';
 const {trusted,signing}=createEphemeralFixtureKeys(policy);
 const simulator=createEphemeralFixtureKeys('classical');
@@ -48,10 +53,11 @@ try{
  open(true).burn(plan.planId,buyback);
  const proof=open().proof(plan.planId);
  if(!verifyTreasuryProof(proof,{...config,expectedPlanHash}))throw Error('FIXTURE_PROOF_NOT_VERIFIED');
+ const archive=exportDirectory?exportTreasuryProof(exportDirectory,proof,{...config,expectedPlanHash}):null;
  console.log(JSON.stringify({
   mode:'offline-fixture-only',policy,journalReopened:!!directory,walletHandoff:handoff,handoffRenewed:renew,statementId:plan.statementId,currency:plan.currency,grossMinor:plan.grossMinor,budgetMinor:plan.budgetMinor,
   stages:['settlement-matched','fixture-approval-recorded','fixture-wallet-signature-verified','mock-buyback','mock-burn','proof-verified'],
   mockDatUnitsBought:proof.buyback.receivedDatUnits,mockDatUnitsBurned:proof.burn.burnedDatUnits,
-  onChain:false
+  onChain:false,...(archive?{archive}:{})
  },null,2));
 }finally{if(directory)rmSync(directory,{recursive:true,force:true});}
