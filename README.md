@@ -7,6 +7,17 @@ DATCOREは、多数の **dots（仕事を担当するAIワーカー）** と人�
 
 長期目標は、世界で**1日数十万件の購入・申込み・成約**を生むことです。現在の実績や処理能力、DATトークンの売買件数ではありません。成果は重複を除き、発生・承認・入金を別々に追います。1件が3段階を通過しても3件とは数えません。
 
+## AssetDeployの多言語展開とDAT
+
+AssetDeploy LLCは、ウェブサイトの99言語対応を目指し、提携先が顧客に現地の言葉で情報を届ける仕組みを開発しています。DATCOREは、紹介報酬と取引手数料を収益源とする構想です。多言語の動画字幕も制作中です。ウェブサイトの言語数は、DATCORE試作の対応言語数や、各市場で提携・広告配信が可能なことを示すものではありません。
+
+- **DATトークン**はDATCOREのトークンです。現在の試作では、模擬入金の照合から人間の承認、DATの模擬買い戻し・バーン、証跡の検証までを確認しています。
+- **ThreeCore WalletのDAT対応**は開発中です。現在のDATCORE試作はWalletへの署名依頼と署名応答の確認を模擬しており、実ウォレット、Base Sepolia、メインネットとは接続していません。実際の買い戻し・バーンは行っていません。
+
+**English overview** — AssetDeploy LLC is working toward 99 website languages to help partners reach customers in their own language. DATCORE aims to earn revenue from affiliate commissions and transaction fees. Multilingual video captions are in production. **DAT is the DATCORE token, and DAT support in ThreeCore Wallet is in development.** The current prototype simulates revenue reconciliation, human approval, wallet signing, and DAT buyback and burn. It is not connected to a live wallet or blockchain.
+
+[AssetDeploy LLC](https://assetdeploy.xyz)
+
 ## v1.30 模擬提携先の成果取込から資金管理まで
 
 アフィリエイト画面の「模擬提携先の成果明細を開く」から、架空のAtlasまたはMosaicのキャンペーンを承認済み模擬原稿に割り当てます。画面で入力例を作成するか、1〜100イベントの模擬JSONパケットを読み込みます。事前確認では成果台帳を書き換えず、5分以内に明示確認した場合だけ確定します。不一致が1行でもあれば1件も保存しません。
