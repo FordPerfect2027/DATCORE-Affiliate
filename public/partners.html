@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="ja">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DATCORE 模擬提携先フィード</title><link rel="stylesheet" href="/style.css"><script type="module" src="/partners.js"></script></head>
+<body><header><p class="eyebrow">DATCORE · LOCAL FIXTURE FEED</p><h1>模擬提携先の成果明細</h1>
+<a href="/">アフィリエイト画面</a> · <a href="/treasury">模擬資金管理</a></header><main>
+<p class="notice">架空の提携先と模擬データ専用です。実際の顧客情報、APIキー、実取引は扱いません。外部サービスには接続しません。</p>
+<section><h2>1. キャンペーンを模擬原稿に割り当てる</h2>
+<p>先にアフィリエイト画面で模擬原稿を作り、承認してください。</p>
+<form id="partner-bind">
+<label>架空の提携先<select name="provider"><option value="atlas-fixture">Atlas fixture</option><option value="mosaic-fixture">Mosaic fixture</option></select></label>
+<label>模擬キャンペーンID<input name="campaign" value="DEMO-1" maxlength="64" pattern="[A-Za-z0-9._\-]{1,64}" required></label>
+<label>承認済み模擬原稿<select name="draftId" required></select></label>
+<label>対応関係を確認した<input name="confirm" type="checkbox" required></label>
+<button>模擬原稿へ割り当て</button><button type="button" id="partner-refresh">一覧を更新</button></form>
+<ul id="partner-bindings"></ul></section>
+<section><h2>2. 模擬明細を事前確認して取り込む</h2>
+<label>入力例の割り当て<select id="partner-example-binding"></select></label>
+<button type="button" id="partner-example">模擬パケット例を作る</button>
+<label for="partner-file">模擬JSONファイル（任意）<input id="partner-file" type="file" accept=".json,application/json"></label>
+<form id="partner-import">
+<label>模擬明細 JSON<textarea name="packet" rows="10" required spellcheck="false"></textarea></label>
+<button type="submit" value="preview">取り込み前に照合</button>
+<label>この模擬明細を取り込む<input name="confirm" type="checkbox"></label>
+<button id="partner-apply" type="submit" value="apply" disabled>模擬明細を確定</button></form>
+<p id="partner-preview" aria-live="polite"></p>
+<div class="scroll"><table><thead><tr><th>行</th><th>模擬イベント</th><th>段階</th><th>結果</th></tr></thead><tbody id="partner-results"></tbody></table></div></section>
+<section><h2>3. 取り込み履歴と模擬入金CSV</h2>
+<p>新しく登録された入金だけを書き出します。模擬資金管理の画面で同じ通貨と表示された明細IDを使用してください。</p>
+<div class="scroll"><table><thead><tr><th>提携先</th><th>バッチID</th><th>新規イベント</th><th>再送イベント</th><th>新規入金</th></tr></thead><tbody id="partner-batches"></tbody></table></div>
+<form id="partner-settlement">
+<label>取り込み済みバッチ<select name="batch" required></select></label>
+<label>通貨<select name="currency"><option>USD</option><option>JPY</option><option>CAD</option><option>GBP</option><option>BRL</option><option>AUD</option></select></label>
+<button>模擬入金CSVを準備</button></form>
+<form id="partner-consolidate">
+<label>まとめる模擬バッチ（最大20件）<select name="batches" multiple size="4" required></select></label>
+<label>まとめる通貨<select name="currency"><option>USD</option><option>JPY</option><option>CAD</option><option>GBP</option><option>BRL</option><option>AUD</option></select></label>
+<button>同じ通貨で一つの模擬明細にまとめる</button></form>
+<p id="partner-settlement-id" aria-live="polite"></p><button id="partner-download" type="button" disabled>模擬入金CSVを保存</button></section>
+<section><h2>4. 取込証跡と模擬成果台帳を照合</h2>
+<p>ローカルの差異を検出する機能です。実際の取引や提携先の署名は証明しません。</p>
+<button type="button" id="partner-integrity">取込証跡を照合</button>
+<pre id="partner-integrity-result" aria-live="polite"></pre></section>
+<output id="partner-feedback" aria-live="polite"></output></main></body></html>

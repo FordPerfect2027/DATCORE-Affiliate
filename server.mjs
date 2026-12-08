@@ -3,6 +3,7 @@ import {readFileSync,writeFileSync,renameSync,mkdirSync} from 'node:fs';
 import {dirname,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createHmac,randomBytes,randomUUID,timingSafeEqual} from 'node:crypto';
+import {auditPartnerFeed,bindFixtureCampaign,combinePartnerSettlements,confirmFeedToken,exportPartnerSettlement,feedView,isFeedSourceId,issueFeedToken,newPartnerFeedState,processPartnerPacket} from './partner-feed.mjs';
 import {controls,summarize,newEvidence} from './evidence.mjs';
 import {openTreasuryRecovery} from './treasury-recovery.mjs';
 import {buildFixtureReceipts,verifyFixtureReceiptPair} from './fixture-chain-receipts.mjs';
@@ -48,7 +49,7 @@ function scope(state,b,clock=new Date(),scopeEvidence=state.evidence||[]) {
 }
 const stages=['発生','承認','入金'];
 const batchFields=new Set(['draftId','sourceId','kind','stage','evidence','amountMinor','currency']);
-const site = {'/recovery':['recovery.html','text/html'],'/recovery.js':['recovery.js','text/javascript'],'/audit':['audit.html','text/html'],'/audit.js':['audit.js','text/javascript'],'/treasury':['treasury.html','text/html'],'/treasury.js':['treasury.js','text/javascript'],'/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],'/batch-csv.js':['batch-csv.js','text/javascript'],'/fixture-dot.js':['fixture-dot.js','text/javascript'],'/style.css':['style.css','text/css']};
+const site = {'/partners':['partners.html','text/html'],'/partners.js':['partners.js','text/javascript'],'/recovery':['recovery.html','text/html'],'/recovery.js':['recovery.js','text/javascript'],'/audit':['audit.html','text/html'],'/audit.js':['audit.js','text/javascript'],'/treasury':['treasury.html','text/html'],'/treasury.js':['treasury.js','text/javascript'],'/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],'/batch-csv.js':['batch-csv.js','text/javascript'],'/fixture-dot.js':['fixture-dot.js','text/javascript'],'/style.css':['style.css','text/css']};
 export function makeServer(file=resolve(process.env.DATCORE_DB||'data/mvp.json'),clock=()=>new Date(),options={}) {
  let db;
  try{db=JSON.parse(readFileSync(file,'utf8'));}catch(e){
@@ -59,22 +60,25 @@ export function makeServer(file=resolve(process.env.DATCORE_DB||'data/mvp.json')
  db.dotOpinions??=[];
  db.dotRounds??=[];
  db.dotJobs??=[];
+ db.partnerFeed??=newPartnerFeedState();
  const wallet=makeWalletBridge({clock,fail,getState:()=>db,readBalance:options.readBalance});
  const audit=openTreasuryAuditStore(file+'.audit',clock);
  const recovery=openTreasuryRecovery(file+'.recovery',clock);
  const treasury=makeTreasuryWorkbench(()=>db,clock);
  const now=()=>clock().toISOString();
- const batchKey=randomBytes(32);
+ const batchKey=randomBytes(32), feedKey=randomBytes(32);
  let revision=0;
  const batchToken=rows=>createHmac('sha256',batchKey).update(JSON.stringify([revision,rows])).digest('hex');
- function recordOutcome(next,b){
+ function recordOutcome(next,b,{occurredAt,bySource}={}){
   const d=next.drafts.find(x=>x.id===b.draftId);
   if(!d||d.status!=='模擬承認済み'||!scope(next,d,clock()).confirmed) fail(409,'模擬承認済みの原稿が必要です');
   const sourceId=field(b.sourceId,'事業者成果ID',100);
   if(!/^[A-Za-z0-9._-]+$/.test(sourceId)) fail(400,'成果IDは半角の英数・._- を使用してください');
+  if(isFeedSourceId(sourceId)&&occurredAt===undefined)fail(409,'模擬フィード成果は専用の取込経路で記録してください');
   if(!stages.includes(b.stage)) fail(400,'成果段階が不正です');
   const ref=field(b.evidence,'根拠参照',140);
-  const found=next.outcomes.find(x=>x.candidateId===d.candidateId&&x.sourceId===sourceId);
+  const indexKey=d.candidateId+'|'+sourceId;
+  const found=bySource?bySource.get(indexKey):next.outcomes.find(x=>x.candidateId===d.candidateId&&x.sourceId===sourceId);
   let amountMinor, currency;
   if(b.stage==='入金'){
    amountMinor=b.amountMinor;currency=b.currency;
@@ -89,11 +93,12 @@ export function makeServer(file=resolve(process.env.DATCORE_DB||'data/mvp.json')
     return {outcome:found,replayed:true};
    }
    if(stages[found.events.length]!==b.stage) fail(409,'発生 → 承認 → 入金の順に記録してください');
-   found.events.push({...event,at:now()});return {outcome:found,replayed:false};
+   if(occurredAt!==undefined&&Date.parse(occurredAt)<Date.parse(found.events.at(-1).at))fail(409,'発生・承認・入金の日時が逆転しています');
+   found.events.push({...event,at:occurredAt??now()});return {outcome:found,replayed:false};
   } else {
    if(b.stage!=='発生'||!outcomeKinds(d).includes(b.kind)) fail(409,'この原稿の収益区分に対応する成果の発生を先に記録してください');
-   const outcome={candidateId:d.candidateId,draftId:d.id,sourceId,kind:b.kind,events:[{...event,at:now()}]};
-   next.outcomes.push(outcome);return {outcome,replayed:false};
+   const outcome={candidateId:d.candidateId,draftId:d.id,sourceId,kind:b.kind,events:[{...event,at:occurredAt??now()}]};
+   next.outcomes.push(outcome);bySource?.set(indexKey,outcome);return {outcome,replayed:false};
   }
  }
 
@@ -118,10 +123,12 @@ export function makeServer(file=resolve(process.env.DATCORE_DB||'data/mvp.json')
     return send(200,read('public/'+name),type);
    }
    if(req.method==='GET'&&path==='/api/state'){
-    const {dotJobs,...rest}=db;
+    const {dotJobs,partnerFeed,...rest}=db;
     return send(200,rest);
    }
    if(req.method==='GET'&&path==='/api/audit/snapshot')return send(200,audit.snapshot());
+   if(req.method==='GET'&&path==='/api/partners/integrity')return send(200,auditPartnerFeed(db));
+   if(req.method==='GET'&&path==='/api/partners')return send(200,feedView(db));
    if(req.method==='GET'&&path==='/api/dots/queue')return send(200,queueView(db,coordinatorView(db).lanes,clock().getTime()));
    if(req.method==='GET'&&path==='/api/operations')return send(200,operationsOverview(db,clock()));
    if(req.method==='GET'&&path==='/api/operations.csv')return send(200,operationsCsv(operationsOverview(db,clock())),
@@ -165,16 +172,43 @@ export function makeServer(file=resolve(process.env.DATCORE_DB||'data/mvp.json')
    const walletAction=typeof path==='string'&&path.startsWith('/api/wallet/')?path.slice('/api/wallet/'.length):null;
    const auditRoute=['/api/audit/register','/api/audit/inspect','/api/audit/archive'].includes(path);
    const recoveryRoute=['/api/recovery/preview','/api/recovery/restore','/api/recovery/inspect','/api/recovery/receipt'].includes(path);
-   if(req.method!=='POST'||!(routes.includes(path)||walletAction||treasuryRoute||auditRoute||recoveryRoute)) fail(404,'機能はありません');
+   const partnerRoute=['/api/partners/bind','/api/partners/preview','/api/partners/apply','/api/partners/settlement','/api/partners/consolidate'].includes(path);
+   if(req.method!=='POST'||!(routes.includes(path)||walletAction||treasuryRoute||auditRoute||recoveryRoute||partnerRoute)) fail(404,'機能はありません');
    if(req.headers.origin&&req.headers.origin!=='http://'+req.headers.host) fail(403,'同一オリジンのみ');
    if(req.headers['content-type']!=='application/json') fail(415,'JSONのみ');
    const snapshotInput=path==='/api/recovery/preview'||path==='/api/recovery/restore';
-   const maxBytes=snapshotInput?9*1024*1024:(treasuryAction==='verify'||path==='/api/audit/register')?192*1024:treasuryRoute?48*1024:16000;
+   const maxBytes=snapshotInput?9*1024*1024:partnerRoute?64*1024:(treasuryAction==='verify'||path==='/api/audit/register')?192*1024:treasuryRoute?48*1024:16000;
    let bytes=0;const chunks=[];
    for await(const buf of req){bytes+=buf.length;if(bytes>maxBytes)fail(413,'入力が大きすぎます');chunks.push(buf);}
    let raw;try{raw=new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks));}catch{fail(400,'UTF-8のJSONが必要です');}
    let b;try{b=JSON.parse(raw);}catch{fail(400,'JSONが不正です');}
    if(!b||typeof b!=='object'||Array.isArray(b)) fail(400,'入力形式を確認してください');
+   if(partnerRoute){
+    if(path==='/api/partners/consolidate')return send(200,combinePartnerSettlements(db,b));
+    if(path==='/api/partners/settlement')return send(200,exportPartnerSettlement(db,b));
+    const next=structuredClone(db), at=clock();
+    const approveDraft=id=>{
+     const d=next.drafts.find(item=>item.id===id);
+     if(!d||d.status!=='模擬承認済み'||!scope(next,d,at).confirmed)fail(409,'承認済みの模擬原稿が必要です');
+    };
+    if(path==='/api/partners/bind'){
+     const out=bindFixtureCampaign(next,b,{clock:at,approveDraft});
+     if(!out.replayed)save(next);
+     return send(200,out);
+    }
+    const bySource=new Map(next.outcomes.map(outcome=>[outcome.candidateId+'|'+outcome.sourceId,outcome]));
+    const result=processPartnerPacket(next,b.packet,{clock:at,approveDraft,writeOutcome:(row,occurredAt)=>
+     recordOutcome(next,row,{occurredAt,bySource})});
+    if(result.replayed)return send(200,result);
+    if(path==='/api/partners/preview'){
+     const permit=result.canApply?issueFeedToken(feedKey,result.fingerprint,revision,at):null;
+     return send(200,{...result,permit});
+    }
+    if(b.confirm!==true||!result.canApply||!confirmFeedToken(b.previewToken,feedKey,result.fingerprint,revision,at))
+     fail(409,'5分以内の事前確認と明示承認が必要です。台帳または明細が変わった場合は再確認してください');
+    save(next);
+    return send(200,{...result,committed:true,canApply:false});
+   }
    if(recoveryRoute){
     if(path==='/api/recovery/preview')return send(200,recovery.preview(b));
     if(path==='/api/recovery/restore')return send(200,recovery.restore(b));

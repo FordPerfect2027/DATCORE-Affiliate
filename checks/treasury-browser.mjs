@@ -30,8 +30,6 @@ try{
  const draft=await post('drafts',{candidateId:'demo',region:'ZZ-DEMO',medium:'web',lang:'en'});
  await post('submit',{draftId:draft.id,submit:true});
  await post('review',{draftId:draft.id,decision:'承認',reviewer:'Fixture reviewer',note:'Synthetic'});
- for(const stage of ['発生','承認','入金'])await post('outcomes',{draftId:draft.id,sourceId:'BROWSER-FIXTURE',stage,
-  kind:'購入',evidence:'Browser fixture',...(stage==='入金'?{currency:'USD',amountMinor:2000}:{})});
 
  browser=spawn(browserPath,['--headless=new','--disable-background-networking','--no-first-run','--no-default-browser-check',
   '--remote-debugging-port=0','--user-data-dir='+join(dir,'profile'),'about:blank'],{stdio:'ignore',windowsHide:true});
@@ -66,16 +64,46 @@ try{
  const waitFor=async(label,expression)=>{
   try{return await until(()=>evalInPage(expression),label);}
   catch(error){
-   const state=await evalInPage("({feedback:document.querySelector('#workbench-feedback')?.textContent,details:document.querySelector('#plan-details')?.textContent})");
+   const state=await evalInPage("({feedback:document.querySelector('#workbench-feedback, #partner-feedback, #audit-feedback, #recovery-feedback')?.textContent,details:document.querySelector('#plan-details')?.textContent})");
    throw Error(error.message+' '+JSON.stringify(state),{cause:error});
   }
  };
  const idle=()=>waitFor('workbench idle',"document.querySelector('main').getAttribute('aria-busy')!=='true'");
  const click=async selector=>{await idle();return evalInPage('document.querySelector('+JSON.stringify(selector)+').click()');};
  await cdp('Runtime.enable');
+ await cdp('Page.navigate',{url:root+'/partners'});
+ await waitFor('partner page ready',"document.querySelector('#partner-bind select[name=draftId]')?.options.length===2");
+ await evalInPage("(()=>{const form=document.querySelector('#partner-bind');form.elements.draftId.selectedIndex=1;form.elements.confirm.checked=true;})()");
+ await click('#partner-bind button');
+ await waitFor('binding created',"document.querySelectorAll('#partner-bindings li').length===1");
+ await idle();
+ await evalInPage("document.querySelector('#partner-example-binding').selectedIndex=1");
+ await click('#partner-example');
+ await waitFor('sample generated',"document.querySelector('#partner-import textarea').value.includes('atlas-fixture')");
+ await click('#partner-import button[value=preview]');
+ await waitFor('partner preview',"document.querySelector('#partner-preview').textContent.includes('未確定')");
+ await idle();
+ assert.equal((await (await fetch(root+'/api/state')).json()).outcomes.length,0);
+ await evalInPage("(()=>{const input=document.querySelector('#partner-import input[name=confirm]');input.checked=true;input.dispatchEvent(new Event('input',{bubbles:true}));})()");
+ await click('#partner-apply');
+ await waitFor('partner confirmed',"document.querySelector('#partner-feedback').textContent.includes('模擬明細を取り込みました')");
+ await idle();
+ await click('#partner-integrity');
+ await waitFor('partner integrity',"document.querySelector('#partner-integrity-result').textContent.includes('verified')");
+ const report=await (await fetch(root+'/api/partners')).json();
+ const {provider,batchId}=report.batches[0];
+ const statement=await post('partners/settlement',{provider,batchId,currency:'USD'});
+ await idle();
  await cdp('Page.navigate',{url:root+'/treasury'});
- await waitFor('settlement row',"document.querySelector('#settlement-rows')?.textContent.includes('BROWSER-FIXTURE')");
- await click('#fill');await click('#statement-form button[value=preview]');
+ await waitFor('settlement row',"document.querySelector('#settlement-rows')?.textContent.includes('FEED1-')");
+ await evalInPage('('+String(data=>{
+  const form=document.querySelector('#statement-form'),input=document.querySelector('#statement-file'),transfer=new DataTransfer();
+  form.elements.statementId.value=data.statementId;form.elements.currency.value=data.currency;
+  transfer.items.add(new File([data.csv],'settlement.csv',{type:'text/csv'}));
+  input.files=transfer.files;input.dispatchEvent(new Event('change',{bubbles:true}));
+ })+')('+JSON.stringify(statement)+')');
+ await waitFor('statement imported',"document.querySelector('#statement-form textarea').value.includes('FEED1-')");
+ await click('#statement-form button[value=preview]');
  await waitFor('verified input',"document.querySelector('#create')?.disabled===false");
  await click('#create');
  await waitFor('created plan',"document.querySelector('#workflow-form button[value=approve]')?.disabled===false");
@@ -160,7 +188,7 @@ try{
  await cdp('Page.navigate',{url:root+'/'});
  await waitFor('Tokyo daily report',"document.querySelectorAll('#daily-rows tr').length===7");
  assert.deepEqual(errors,[]);
- console.log('BROWSER PASS: settlement → approval → cancel/renew → simulate → verify → audit → isolated recovery → mock receipt mismatch → Tokyo daily report');
+ console.log('BROWSER PASS: partner feed → settlement → approval → cancel/renew → simulate → verify → audit → isolated recovery → mock receipt mismatch → Tokyo daily report');
 }finally{
  if(ws)ws.close();
  if(browser&&browser.pid&&browser.exitCode===null){const exited=once(browser,'exit');browser.kill();await exited;}

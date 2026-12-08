@@ -7,3 +7,5 @@ pre,#export-hash{white-space:pre-wrap;overflow-wrap:anywhere}#workbench-feedback
 #audit-feedback{display:block;padding:.7rem;border:1px solid #456;min-height:1.5em}#audit-feedback[data-error=true]{color:#ffd2ce}
 
 #recovery-feedback{display:block;padding:.7rem;border:1px solid #456;min-height:1.5em}#recovery-feedback[data-error=true]{color:#ffd2ce}
+
+#partner-feedback{display:block;padding:.7rem;border:1px solid #456;min-height:1.5em}#partner-feedback[data-error=true]{color:#ffd2ce}
