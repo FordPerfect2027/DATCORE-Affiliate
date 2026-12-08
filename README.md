@@ -9,12 +9,12 @@ DATCOREは、多数の **dots（仕事を担当するAIワーカー）** と人�
 
 ## AssetDeployの多言語展開とDAT
 
-AssetDeploy LLCは、ウェブサイトの99言語対応を目指し、提携先が顧客に現地の言葉で情報を届ける仕組みを開発しています。DATCOREは、紹介報酬と取引手数料を収益源とする構想です。多言語の動画字幕も制作中です。ウェブサイトの言語数は、DATCORE試作の対応言語数や、各市場で提携・広告配信が可能なことを示すものではありません。
+AssetDeploy LLCは、6つのエリアにまたがる111か国を対象に、ウェブサイトの99言語対応を目指し、提携先が顧客に現地の言葉で情報を届ける仕組みを開発しています。DATCOREは、紹介報酬と取引手数料を収益源とする構想です。多言語の動画字幕も制作中です。ウェブサイトの言語数は、DATCORE試作の対応言語数や、各市場で提携・広告配信が可能なことを示すものではありません。
 
 - **DATトークン**はDATCOREのトークンです。現在の試作では、模擬入金の照合から人間の承認、DATの模擬買い戻し・バーン、証跡の検証までを確認しています。
 - **ThreeCore WalletのDAT対応**は開発中です。現在のDATCORE試作はWalletへの署名依頼と署名応答の確認を模擬しており、実ウォレット、Base Sepolia、メインネットとは接続していません。実際の買い戻し・バーンは行っていません。
 
-**English overview** — AssetDeploy LLC is working toward 99 website languages to help partners reach customers in their own language. DATCORE aims to earn revenue from affiliate commissions and transaction fees. Multilingual video captions are in production. **DAT is the DATCORE token, and DAT support in ThreeCore Wallet is in development.** The current prototype simulates revenue reconciliation, human approval, wallet signing, and DAT buyback and burn. It is not connected to a live wallet or blockchain.
+**English overview** — AssetDeploy LLC targets 111 countries across 6 regions and is working toward 99 website languages so partners can reach customers in their own language. DATCORE aims to earn revenue from affiliate commissions and transaction fees. Multilingual video captions are in production. **DAT is the DATCORE token, and DAT support in ThreeCore Wallet is in development.** The current prototype simulates revenue reconciliation, human approval, wallet signing, and DAT buyback and burn. It is not connected to a live wallet or blockchain.
 
 [AssetDeploy LLC](https://assetdeploy.xyz)
 
